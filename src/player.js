@@ -1,6 +1,7 @@
 // 主人公の小人：見た目・移動・ジャンプ・虫に乗る
 import * as THREE from 'three';
-import { damp, angleDamp, tint, lowPolyMaterial } from './util.js';
+import { damp, angleDamp, lerp, tint, lowPolyMaterial } from './util.js';
+import { itemGeometry } from './items.js';
 
 const WALK_SPEED = 4.2;
 const RUN_SPEED = 7.2;
@@ -61,6 +62,23 @@ function buildModel() {
   parts.armR.position.set(-0.25, 0.85, 0);
   g.add(parts.legL, parts.legR, parts.armL, parts.armR);
 
+  // 手に持つ道具（選んでいるものだけ表示する）
+  parts.held = {};
+  for (const id of ['pebble', 'stick', 'sporeBag']) {
+    const m = new THREE.Mesh(itemGeometry(id), mat);
+    m.castShadow = true;
+    if (id === 'stick') {
+      m.rotation.x = Math.PI / 2;
+      m.position.set(0, -0.36, 0.32);
+    } else {
+      m.scale.setScalar(0.7);
+      m.position.set(0, -0.5, 0.04);
+    }
+    m.visible = false;
+    parts.armR.add(m);
+    parts.held[id] = m;
+  }
+
   return { group: g, parts };
 }
 
@@ -80,7 +98,30 @@ export class Player {
     this.walkPhase = 0;
     this.landed = false; // このフレームで着地したか
     this.mount = null; // 乗っている虫
+    this.knockX = 0; // はじき飛ばされたときの勢い
+    this.knockZ = 0;
+    this.swingT = 0; // 道具をふる動きの残り時間
     scene.add(group);
+  }
+
+  /** 手に持つ道具の表示を切りかえる（null で何も持たない） */
+  setHeld(id) {
+    for (const [key, m] of Object.entries(this.parts.held)) m.visible = key === id;
+  }
+
+  /** 道具をふる・投げる動き。同時に、その方向を向く */
+  swing(dirX, dirZ) {
+    this.swingT = 0.32;
+    this.yaw = Math.atan2(dirX, dirZ);
+  }
+
+  /** はじき飛ばされる（けがはしない） */
+  knock(dirX, dirZ, power) {
+    if (this.mount) return;
+    this.knockX = dirX * power;
+    this.knockZ = dirZ * power;
+    this.velY = 6;
+    this.onGround = false;
   }
 
   get isMounted() {
@@ -100,7 +141,8 @@ export class Player {
     bug.setMounted(false);
     this.mount = null;
     // 虫の右側に降りる
-    this.pos.set(bug.pos.x + Math.cos(bug.yaw) * 1.4, 0, bug.pos.z - Math.sin(bug.yaw) * 1.4);
+    const off = bug.def.radius + 0.5;
+    this.pos.set(bug.pos.x + Math.cos(bug.yaw) * off, 0, bug.pos.z - Math.sin(bug.yaw) * off);
     this.world.resolve(this.pos, RADIUS);
     this.pos.y = this.world.heightAt(this.pos.x, this.pos.z);
     this.hSpeed = 0;
@@ -122,11 +164,15 @@ export class Player {
 
     if (this.mount) {
       const bug = this.mount;
-      bug.drive(dt, dx, dz, len > 0);
-      this.pos.set(bug.pos.x, bug.pos.y + bug.def.seatHeight - 0.4, bug.pos.z);
+      bug.drive(dt, dx, dz, len > 0, input);
+      // 座る位置。転がっているときは、玉の上に立って走る
+      const fwd = bug.def.seatForward || 0;
+      const standH = bug.def.ability && bug.def.ability.standHeight;
+      const seatY = standH ? lerp(bug.def.seatHeight - 0.4, standH, bug.curl) : bug.def.seatHeight - 0.4;
+      this.pos.set(bug.pos.x + Math.sin(bug.yaw) * fwd, bug.pos.y + seatY, bug.pos.z + Math.cos(bug.yaw) * fwd);
       this.yaw = bug.yaw;
       this.hSpeed = bug.speedNow;
-      this.animate(dt, 'ride');
+      this.animate(dt, bug.rolling ? 'ground' : 'ride');
       return;
     }
 
@@ -139,8 +185,10 @@ export class Player {
       this.dirZ = dz;
       this.yaw = angleDamp(this.yaw, Math.atan2(dx, dz), 14, dt);
     }
-    this.pos.x += this.dirX * this.hSpeed * dt;
-    this.pos.z += this.dirZ * this.hSpeed * dt;
+    this.pos.x += (this.dirX * this.hSpeed + this.knockX) * dt;
+    this.pos.z += (this.dirZ * this.hSpeed + this.knockZ) * dt;
+    this.knockX = damp(this.knockX, 0, 3.5, dt);
+    this.knockZ = damp(this.knockZ, 0, 3.5, dt);
     world.resolve(this.pos, RADIUS);
     for (const b of bugs) {
       const ox = this.pos.x - b.pos.x;
@@ -200,6 +248,11 @@ export class Player {
     p.legR.rotation.x += (legR - p.legR.rotation.x) * r;
     p.armL.rotation.x += (armL - p.armL.rotation.x) * r;
     p.armR.rotation.x += (armR - p.armR.rotation.x) * r;
+    if (this.swingT > 0) {
+      // 道具をふる：腕を後ろに引いてから、前へふり下ろす
+      this.swingT -= dt;
+      p.armR.rotation.x = lerp(-2.9, 0.5, 1 - Math.max(0, this.swingT) / 0.32);
+    }
     p.legL.rotation.z += (spread - p.legL.rotation.z) * r;
     p.legR.rotation.z += (-spread - p.legR.rotation.z) * r;
     this.group.position.set(this.pos.x, this.pos.y + bob, this.pos.z);

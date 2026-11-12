@@ -11,6 +11,8 @@ const shellMat = lowPolyMaterial({ side: THREE.DoubleSide });
 
 export function createPillbugModel(rng) {
   const group = new THREE.Group();
+  const spin = new THREE.Group(); // 転がるときに、玉の中心を軸にして回すための入れ物
+  group.add(spin);
   const baseColor = new THREE.Color(BODY_COLORS[Math.floor(rng() * BODY_COLORS.length)]);
   const light = baseColor.clone().lerp(new THREE.Color(0xffffff), 0.28);
   const dark = baseColor.clone().multiplyScalar(0.72);
@@ -64,7 +66,7 @@ export function createPillbugModel(rng) {
       }
     }
 
-    group.add(seg);
+    spin.add(seg);
     // 丸まったときは、節を横に広げ・低くし・前後に伸ばして、すき間のない玉に近づける
     segs.push({ group: seg, plate, s: (u - 0.5) * LENGTH, ballWiden: (0.64 / halfW) * 1.12 });
   }
@@ -78,9 +80,13 @@ export function createPillbugModel(rng) {
    * 姿勢を決める。curl は 0（のびている）〜1（まん丸）。
    * 背骨を円弧に沿って曲げていくことで、丸くなる動きを作っている。
    */
-  function pose({ curl, time, moving, eating }) {
+  const spinY = curledTopY - ballRadius; // 丸まったときの玉の中心の高さ
+  spin.position.y = spinY;
+
+  function pose({ curl, time, moving, eating, roll = 0 }) {
     const k = (curl * Math.PI * 2) / LENGTH;
-    const y0 = lerp(BELLY_Y, curledTopY, curl);
+    const y0 = lerp(BELLY_Y, curledTopY, curl) - spinY;
+    spin.rotation.x = roll;
     for (let i = 0; i < segs.length; i++) {
       const sg = segs[i];
       const theta = sg.s * k;

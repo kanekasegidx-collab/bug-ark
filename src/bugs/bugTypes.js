@@ -1,7 +1,10 @@
 // 虫の種類ごとの設定。新しい虫を足すときは、ここに1つ追加する。
 // 飼いならし方（taming）は、方式・好物・必要な量を設定として分けてあり、
 // 方式ごとの処理は src/taming/ の中にある。
+// 特有の動き（ability）の処理は src/bugs/abilities.js の中にある。
 import { createPillbugModel } from './pillbug.js';
+import { createBeetleModel } from './beetle.js';
+import { WORLD } from '../world.js';
 
 export const BUG_TYPES = {
   pillbug: {
@@ -9,18 +12,79 @@ export const BUG_TYPES = {
     sciName: 'Armadillidium vulgare', // 標本ラベル風の表示に使う学名
     createModel: createPillbugModel,
     count: 5, // マップに出す数
+    // 出現場所。1匹目はスタート地点の近くに出して、すぐ出会えるようにする
+    spawn: (world, rng, i) => (i === 0 ? { x: 10, z: 7 } : world.findSpot(rng, { margin: 2.5, minR: 16, maxR: 52 })),
     radius: 0.95, // 当たり判定の半径
     labelHeight: 2.0, // 名札を出す高さ
     seatHeight: 0.92, // 乗ったときの座る高さ
+    hitHeight: 0.5, // 投げた物が当たる中心の高さ
     wanderSpeed: 0.9, // 野生のときの歩く速さ
     followSpeed: 6.8, // 仲間になってから、ついてくる速さ
     mountSpeed: 8.6, // 乗って移動する速さ（小人の走りより速い）
     rideable: true,
     curlsWhenScared: true, // おどろくと丸くなる
+    approachesFood: true, // 好物を持った小人に寄ってくる
+    camLift: 1.45, // 乗ったときのカメラの高さ
+    camDist: 1, // 乗ったときのカメラの距離（倍率）
+    heroRadius: 3.0, // 乗ったとき、まわりの草を見えなくする半径
+    ability: {
+      id: 'roll', // 丸まって転がる
+      speed: 13.5, // 転がる速さ
+      ballRadius: 0.8, // 玉の半径（回転の見た目に使う）
+      standHeight: 1.36, // 玉の上に立つ高さ
+    },
     taming: {
       method: 'feed', // 餌で仲良くなる方式
       food: 'berry', // 好物
       amount: 5, // 仲間になるまでに必要な数
+    },
+  },
+
+  beetle: {
+    name: 'カブトムシ',
+    sciName: 'Trypoxylus dichotomus',
+    createModel: createBeetleModel,
+    count: 3,
+    // 大きな木の根元のまわりに出る
+    spawn: (world, rng) =>
+      world.findSpot(rng, {
+        margin: 3.4,
+        test: (x, z) => {
+          const d = Math.hypot(x - WORLD.tree.x, z - WORLD.tree.z);
+          return d > 22 && d < 38;
+        },
+      }),
+    radius: 2.2,
+    labelHeight: 3.9,
+    seatHeight: 2.05,
+    seatForward: 1.3, // 座る位置を、体の中心からどれだけ前にずらすか（胸の上に座る）
+    hitHeight: 1.4,
+    wanderSpeed: 0.8,
+    followSpeed: 5.4,
+    mountSpeed: 6.2, // 歩きはゆっくり。そのかわり飛べる
+    rideable: true,
+    curlsWhenScared: false,
+    approachesFood: false,
+    chargesWhenHit: true, // たたかれると怒って突進してくる
+    chargeSpeed: 6.4,
+    camLift: 2.7,
+    camDist: 1.55,
+    heroRadius: 4.8,
+    ability: {
+      id: 'fly', // はばたいて飛ぶ
+      speed: 11, // 飛ぶ速さ
+      climb: 5.5, // 上がる速さ
+      sink: 3.4, // 降りる速さ
+      maxAlt: 14, // 飛べる高さの上限
+      clearAlt: 5, // この高さより上なら、小さな障害物を通りこせる
+      clearRadius: 4.5, // 通りこせる障害物の大きさ（半径）
+    },
+    taming: {
+      method: 'knockout', // 気絶させてから餌をあげる方式
+      food: 'berry',
+      amount: 3,
+      stun: { pebble: 0.34, stick: 0.25, sporeBag: 0.6 }, // 道具ごとの効き目（合計1.0で気絶）
+      sleepSeconds: 35, // 気絶している時間
     },
   },
 };

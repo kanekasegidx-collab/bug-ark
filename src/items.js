@@ -32,17 +32,36 @@ export const ITEMS = {
   },
   berry: {
     name: '木の実',
-    desc: '甘い赤い実。ダンゴムシの好物。',
+    desc: '甘い赤い実。虫の好物。',
     icon: svg('<circle cx="9" cy="14" r="5" fill="#c8323c"/><circle cx="15.5" cy="12" r="4.5" fill="#d9434b"/><path d="M12 8c0-3 2-5 5-5" fill="none" stroke="#3f8a3f" stroke-width="1.8" stroke-linecap="round"/>'),
+  },
+  // ---- ここから下は、クラフトで作るもの ----
+  stick: {
+    name: '棒',
+    desc: '枝を束ねた棒。虫をたたいて気絶させる。何度でも使える。',
+    crafted: true,
+    icon: svg('<path d="M5 20 18 5" fill="none" stroke="#6b4a2c" stroke-width="4" stroke-linecap="round"/><path d="M8 15l4 3M11 11l4 3" fill="none" stroke="#c9b48a" stroke-width="1.6" stroke-linecap="round"/>'),
+  },
+  sporeBag: {
+    name: '胞子袋',
+    desc: 'キノコの胞子を葉っぱで包んだ袋。投げると眠りの煙が広がる。',
+    crafted: true,
+    icon: svg('<path d="M5 14c0-4 3-7 7-7s7 3 7 7-3 6-7 6-7-2-7-6z" fill="#5fae4a"/><path d="M9 7l3-4 3 4z" fill="#3f8a3f"/><circle cx="9.5" cy="13" r="1.3" fill="#c9a6e6"/><circle cx="14" cy="15.5" r="1.3" fill="#c9a6e6"/><circle cx="14.5" cy="11" r="1" fill="#c9a6e6"/>'),
   },
 };
 
-export const ITEM_ORDER = ['twig', 'pebble', 'leaf', 'mushroom', 'berry'];
+export const ITEM_ORDER = ['twig', 'pebble', 'leaf', 'mushroom', 'berry', 'stick', 'sporeBag'];
+
+/** クラフトのレシピ。新しい道具を足すときは、ここに1つ追加する。 */
+export const RECIPES = [
+  { id: 'stick', needs: { twig: 2 } },
+  { id: 'sporeBag', needs: { mushroom: 2, leaf: 1 } },
+];
 
 const itemMat = lowPolyMaterial({ side: THREE.DoubleSide });
 const geoCache = {};
 
-function itemGeometry(id) {
+export function itemGeometry(id) {
   if (geoCache[id]) return geoCache[id];
   let geo;
   if (id === 'twig') {
@@ -67,6 +86,17 @@ function itemGeometry(id) {
     cap.scale(1, 0.7, 1);
     cap.translate(0, 0.3, 0);
     geo = mergeTinted([tint(stem, 0xeadfc6), tint(cap, 0xa9442f, 0xd0633f)]);
+  } else if (id === 'stick') {
+    const shaft = new THREE.CylinderGeometry(0.05, 0.065, 1.15, 5);
+    const wrap = new THREE.CylinderGeometry(0.075, 0.075, 0.2, 5);
+    wrap.translate(0, -0.3, 0);
+    geo = mergeTinted([tint(shaft, 0x6b4a2c, 0x8a6a48), tint(wrap, 0xc9b48a)]);
+  } else if (id === 'sporeBag') {
+    const bag = new THREE.IcosahedronGeometry(0.2, 1);
+    bag.scale(1, 0.9, 1);
+    const knot = new THREE.ConeGeometry(0.08, 0.16, 5);
+    knot.translate(0, 0.24, 0);
+    geo = mergeTinted([tint(bag, 0x4c9a48, 0x7fc45c), tint(knot, 0x3f8a3f)]);
   } else {
     const parts = [];
     for (const [x, y, z, r] of [[-0.12, 0.17, 0, 0.17], [0.13, 0.19, 0.04, 0.16], [0, 0.2, -0.15, 0.15]]) {
@@ -118,6 +148,14 @@ export class Pickups {
     scatter('leaf', 12);
   }
 
+  /** 投げて外れた石など、その場に1回だけ落ちている素材を置く（拾ったら、もう出てこない） */
+  drop(id, x, z) {
+    const it = this.spawn(id, x, z, Math.random);
+    it.once = true;
+    it.grow = 0;
+    return it;
+  }
+
   spawn(id, x, z, rng) {
     const group = new THREE.Group();
     const mesh = new THREE.Mesh(itemGeometry(id), itemMat);
@@ -129,7 +167,9 @@ export class Pickups {
     const y = this.world.heightAt(x, z);
     group.position.set(x, y, z);
     this.scene.add(group);
-    this.list.push({ id, x, z, y, group, mesh, ring, taken: false, respawnAt: 0, phase: rng() * 6, grow: 1 });
+    const it = { id, x, z, y, group, mesh, ring, taken: false, respawnAt: 0, phase: rng() * 6, grow: 1, once: false };
+    this.list.push(it);
+    return it;
   }
 
   /** いちばん近い、拾える素材を返す（範囲内になければ null） */
@@ -151,6 +191,10 @@ export class Pickups {
     it.taken = true;
     it.group.visible = false;
     it.respawnAt = time + RESPAWN_SECONDS;
+    if (it.once) {
+      this.scene.remove(it.group);
+      this.list.splice(this.list.indexOf(it), 1);
+    }
   }
 
   update(dt, time) {

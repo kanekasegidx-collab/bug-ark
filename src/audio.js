@@ -51,6 +51,27 @@ export class Sfx {
         this.tone(220, 0, 0.12, { type: 'triangle', slideTo: 330 });
       } else if (name === 'off') {
         this.tone(330, 0, 0.12, { type: 'triangle', slideTo: 200 });
+      } else if (name === 'throw' || name === 'swing') {
+        this.tone(name === 'throw' ? 620 : 380, 0, 0.13, { type: 'sine', slideTo: 210, vol: 0.07 });
+      } else if (name === 'hit') {
+        this.tone(150, 0, 0.14, { type: 'square', slideTo: 70, vol: 0.09 });
+      } else if (name === 'puff') {
+        this.tone(320, 0, 0.5, { type: 'sine', slideTo: 110, vol: 0.08 });
+        this.tone(480, 0.05, 0.4, { type: 'triangle', slideTo: 160, vol: 0.04 });
+      } else if (name === 'craft') {
+        this.tone(440, 0, 0.08, { type: 'square', vol: 0.05 });
+        this.tone(660, 0.1, 0.08, { type: 'square', vol: 0.05 });
+        this.tone(880, 0.2, 0.14, { type: 'triangle', vol: 0.1 });
+      } else if (name === 'whistle') {
+        this.tone(1250, 0, 0.16, { type: 'sine', slideTo: 1750, vol: 0.08 });
+        this.tone(1750, 0.18, 0.22, { type: 'sine', slideTo: 1400, vol: 0.08 });
+      } else if (name === 'ko') {
+        this.tone(420, 0, 0.5, { type: 'triangle', slideTo: 110, vol: 0.12 });
+      } else if (name === 'ram') {
+        this.tone(120, 0, 0.22, { type: 'square', slideTo: 55, vol: 0.12 });
+      } else if (name === 'order') {
+        this.tone(700, 0, 0.07, { type: 'triangle', vol: 0.08 });
+        this.tone(520, 0.08, 0.1, { type: 'triangle', vol: 0.08 });
       }
     } catch {
       // 音が鳴らせなくても、遊びは止めない

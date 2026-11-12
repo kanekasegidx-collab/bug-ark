@@ -4,7 +4,8 @@ import { Input } from './input.js';
 import { createWorld } from './world.js';
 import { Player } from './player.js';
 import { CameraRig } from './camera.js';
-import { Pickups, ITEMS } from './items.js';
+import { Pickups, ITEMS, RECIPES } from './items.js';
+import { Tools, TOOLS, TOOL_ORDER } from './tools.js';
 import { Inventory } from './inventory.js';
 import { Bugs } from './bugs/index.js';
 import { getTamingMethod } from './taming/index.js';
@@ -12,7 +13,9 @@ import { Hud } from './hud.js';
 import { Sfx } from './audio.js';
 
 const PICKUP_RANGE = 2.3;
-const BUG_RANGE = 3.8;
+const BUG_REACH = 2.85; // 虫に何かできる距離（体の表面から測る）
+const FULL_LABEL_RANGE = 16; // これより遠い仲間は、小さな目印で表示する
+const WILD_PIN_RANGE = 45; // この距離までの野生の虫には、目印を出す
 
 function boot() {
   const app = document.getElementById('app');
@@ -41,6 +44,7 @@ function boot() {
   const pickups = new Pickups(scene, world);
   const inventory = new Inventory();
   const bugs = new Bugs(scene, world);
+  const tools = new Tools(scene, world, pickups);
   const sfx = new Sfx();
 
   const state = {
@@ -49,13 +53,36 @@ function boot() {
     time: 0, // ゲーム内の経過時間（一時停止中は進まない）
     visualTime: 0, // 草のゆれなど、見た目だけの時間（常に進む）
     everRode: false,
+    everFlew: false,
+    markers: true, // 遠くの虫の目印を出すか
     hintedStartle: false,
     hintedDrag: false,
+    hintedAngry: false,
+    shownEquipped: null,
   };
   const ctx = { player, world, inventory, bugs, time: 0 };
 
-  inventory.onChange((id) => hud.renderItems(inventory, id));
+  inventory.onChange((id) => hud.renderItems(inventory, id, tools.equipped));
   hud.renderItems(inventory);
+  hud.bindSensitivity(input);
+
+  function changeSensitivity(delta) {
+    const v = input.setSensitivity(input.sensitivity + delta);
+    hud.showSensitivity(v);
+    hud.toast(`視点の感度：${v.toFixed(1)}`);
+  }
+
+  function craft(index) {
+    const recipe = RECIPES[index];
+    if (!recipe || !state.running) return;
+    if (inventory.craft(recipe)) {
+      sfx.play('craft');
+      hud.toast(`${ITEMS[recipe.id].name}を作った（${TOOLS[recipe.id].keyLabel}キーで手に持てる）`, 'good');
+    } else {
+      hud.toast('材料が足りない');
+    }
+  }
+  hud.onCraft = craft;
 
   // ---- 画質の自動調整（重い端末では、影や解像度を段階的に下げる）----
   const autoQuality = !new URLSearchParams(location.search).has('noauto');
@@ -132,32 +159,87 @@ function boot() {
       const berries = inventory.count('berry');
       const inProgress = bugs.list.some((b) => b.trust > 0);
       if (berries === 0) return inProgress ? '木の実がなくなった。もう一度集めよう' : '光っている赤い木の実を探して、Eキーで拾おう';
-      if (nearWild) {
+      if (nearWild && nearWild.def.taming.method === 'feed') {
         const s = nearWild.trustSteps;
         return `Fキーで木の実をあげよう（仲間になるまで あと${s.total - s.done}回）`;
       }
       return 'ダンゴムシを探して、歩いてそっと近づこう（走ると丸くなる）';
     }
-    if (!state.everRode) return '仲間のダンゴムシに近づいて、Rキーで背中に乗ろう';
-    return '草むらを自由に探検しよう。ほかのダンゴムシも仲間にできる';
+    if (!state.everRode) return '仲間の虫に近づいて、Rキーで背中に乗ろう';
+    // ここから先は、気絶させて仲間にする虫（カブトムシ）への案内
+    const tough = bugs.list.filter((b) => b.def.taming.method === 'knockout');
+    if (tough.length && !tough.some((b) => b.tamed)) {
+      const name = tough[0].def.name;
+      const asleep = tough.find((b) => b.isAsleep);
+      if (asleep) {
+        const s = asleep.trustSteps;
+        return `眠っているうちに、Fキーで木の実をあげよう（あと${s.total - s.done}回）`;
+      }
+      if (!TOOL_ORDER.some((id) => inventory.count(id) > 0)) return `次は${name}。石を拾うか、Cキーで道具を作ろう`;
+      if (!tools.equipped) return '1・2・3キーで、道具を手に持とう（石・棒・胞子袋）';
+      return `大きな木の根元にいる${name}を、道具で気絶させよう（Qキーか左クリック）`;
+    }
+    if (tough.some((b) => b.tamed) && !state.everFlew) return 'カブトムシに乗って、Spaceキーを押しつづけると空を飛べる';
+    return '草むらを自由に探検しよう。Tキーで待機、Gキーで仲間を呼べる';
   }
 
-  // ---- 虫の名札を画面上の位置に合わせる ----
+  // ---- 虫の名札と目印を、画面上の位置に合わせる ----
+  // 近くの虫には標本ラベル風の名札、遠くの虫には小さな目印を出す。
+  // 仲間は、画面の外にいても、画面のふちに方向つきの目印が出る。
   const v = new THREE.Vector3();
+  const view = { mode: 'hidden', x: 0, y: 0, dist: 0, angle: null };
   function updateLabels() {
     const w = app.clientWidth;
     const h = app.clientHeight;
+    const halfW = Math.max(60, w / 2 - 70);
+    const halfH = Math.max(60, h / 2 - 125);
     for (const b of bugs.list) {
-      v.set(b.pos.x, b.pos.y + b.def.labelHeight + (b.mounted ? 1.3 : 0) + b.curl * 0.3, b.pos.z);
+      v.set(b.pos.x, b.pos.y + b.def.labelHeight + b.curl * 0.3, b.pos.z);
       const dPlayer = Math.hypot(b.pos.x - player.pos.x, b.pos.z - player.pos.z);
-      const inRange = b.tamed ? dPlayer < 40 : b.trust > 0 ? dPlayer < 26 : dPlayer < 9;
       v.applyMatrix4(camera.matrixWorldInverse);
-      const inFront = v.z < -0.2;
+      const behind = v.z > -0.2;
       v.applyMatrix4(camera.projectionMatrix);
-      const visible = inRange && inFront && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05;
-      b.screenX = (v.x * 0.5 + 0.5) * w;
-      b.screenY = (-v.y * 0.5 + 0.5) * h;
-      hud.updateBugLabel(b, b.screenX, b.screenY, visible);
+      const onScreen = !behind && Math.abs(v.x) < 1.02 && Math.abs(v.y) < 1.02;
+      let sx = (v.x * 0.5 + 0.5) * w;
+      let sy = (-v.y * 0.5 + 0.5) * h;
+      b.screenX = sx;
+      b.screenY = sy;
+
+      view.mode = 'hidden';
+      view.angle = null;
+      view.dist = dPlayer;
+      if (b === player.mount) {
+        // 乗っている虫には何も出さない
+      } else if (b.tamed) {
+        if (onScreen && dPlayer < FULL_LABEL_RANGE) view.mode = 'full';
+        else if (state.markers) view.mode = 'pin';
+        else if (onScreen && dPlayer < 40) view.mode = 'full';
+      } else {
+        const noticed = b.trust > 0 || b.stun > 0 || b.isAsleep;
+        if (onScreen && dPlayer < (noticed ? 26 : 9)) view.mode = 'full';
+        else if (state.markers && onScreen && dPlayer < WILD_PIN_RANGE) view.mode = 'pin';
+      }
+      if (view.mode === 'pin') {
+        // 画面の中央から見た方向を保ったまま、画面のふちの内側におさめる
+        let ox = sx - w / 2;
+        let oy = sy - h / 2;
+        if (behind) {
+          ox = -ox;
+          oy = -oy;
+        }
+        const len = Math.hypot(ox, oy) || 1;
+        const fit = Math.min(halfW / Math.max(1e-3, Math.abs(ox)), halfH / Math.max(1e-3, Math.abs(oy)));
+        if (!onScreen) {
+          ox *= fit;
+          oy *= fit;
+          view.angle = Math.atan2(oy / len, ox / len);
+        }
+        sx = w / 2 + ox;
+        sy = h / 2 + oy;
+      }
+      view.x = sx;
+      view.y = sy;
+      hud.updateBugLabel(b, view);
     }
   }
 
@@ -165,15 +247,48 @@ function boot() {
   function step(dt) {
     ctx.time = state.time;
     if (input.wasPressed('KeyI')) hud.toggleInventory();
+    if (input.wasPressed('KeyC')) hud.toggleCraft();
     if (input.wasPressed('KeyH')) hud.toggleHelp();
+    if (input.wasPressed('KeyM')) {
+      state.markers = !state.markers;
+      hud.toast(state.markers ? '虫の目印を出す' : '虫の目印を消す');
+    }
+    if (input.wasPressed('Comma')) changeSensitivity(-0.1);
+    if (input.wasPressed('Period')) changeSensitivity(0.1);
     if (input.dragMode && input.wasPressed('Escape')) {
       pause();
       return;
     }
 
+    // 数字キー：道具作りの画面が開いていれば「作る」、閉じていれば「道具を手に持つ」
+    if (hud.craftOpen) {
+      RECIPES.forEach((_, i) => {
+        if (input.wasPressed(`Digit${i + 1}`)) craft(i);
+      });
+    } else {
+      for (const id of TOOL_ORDER) if (input.wasPressed(TOOLS[id].key)) tools.select(id, inventory);
+    }
+    if (input.wasPressed('KeyQ') || input.wasPressed('Mouse0')) tools.use(ctx, rig.yaw);
+
     player.update(dt, input, rig.yaw, bugs.list);
     bugs.update(dt, ctx);
     pickups.update(dt, state.time);
+    tools.update(dt, ctx);
+
+    for (const ev of tools.events) {
+      if (ev.type === 'empty') {
+        hud.toast(ITEMS[ev.id].crafted ? `${ITEMS[ev.id].name}を持っていない（Cキーで作れる）` : `${ITEMS[ev.id].name}を持っていない`);
+      } else if (ev.type === 'throw' || ev.type === 'swing' || ev.type === 'hit' || ev.type === 'puff') {
+        sfx.play(ev.type);
+      }
+    }
+    tools.events.length = 0;
+    const held = player.isMounted ? null : tools.equipped;
+    if (held !== state.shownEquipped) {
+      state.shownEquipped = held;
+      player.setHeld(held);
+      hud.renderItems(inventory, null, tools.equipped);
+    }
 
     for (const b of bugs.list) {
       for (const ev of b.events) {
@@ -187,9 +302,34 @@ function boot() {
           sfx.play('tame');
           hud.toast(`${b.def.name}が仲間になった！`, 'good');
           hud.heart(b.screenX || 0, (b.screenY || 0) - 20);
+        } else if (ev === 'angry') {
+          if (!state.hintedAngry) {
+            state.hintedAngry = true;
+            hud.toast(`${b.def.name}が怒った！ ぶつかると、はじき飛ばされる`);
+          }
+        } else if (ev === 'rammed') {
+          sfx.play('ram');
+          hud.toast('はじき飛ばされた！');
+        } else if (ev === 'knockedOut') {
+          sfx.play('ko');
+          hud.toast(`${b.def.name}が気絶した。眠っているうちに${ITEMS[b.def.taming.food].name}をあげよう`, 'good');
+        } else if (ev === 'woke') {
+          hud.toast(`${b.def.name}が目をさました`);
         }
       }
       b.events.length = 0;
+    }
+
+    // 口笛：待機中の仲間もふくめて、全員を呼ぶ
+    if (input.wasPressed('KeyG')) {
+      const friends = bugs.list.filter((b) => b.tamed && b !== player.mount);
+      if (friends.length) {
+        for (const b of friends) b.setOrder('follow');
+        sfx.play('whistle');
+        hud.toast('口笛を吹いた。仲間がこちらへ向かってくる');
+      } else {
+        hud.toast('呼べる仲間がいない');
+      }
     }
 
     // 近くのものに応じて、できる操作を決める
@@ -204,20 +344,38 @@ function boot() {
       }
     }
 
-    const near = bugs.nearest(player.pos, BUG_RANGE, (b) => b !== player.mount);
+    const near = bugs.nearest(player.pos, BUG_REACH, (b) => b !== player.mount);
     let nearWild = null;
     if (player.isMounted) {
-      prompts.push({ keyLabel: 'R', text: '降りる' });
-      if (input.wasPressed('KeyR')) {
-        player.dismount();
-        sfx.play('off');
+      const mount = player.mount;
+      if (mount.alt > 0.6) {
+        state.everFlew = true;
+        prompts.push({ hint: '地面に降りると、Rキーで降りられる' });
+      } else {
+        prompts.push({ keyLabel: 'R', text: '降りる' });
+        if (input.wasPressed('KeyR')) {
+          player.dismount();
+          sfx.play('off');
+        }
       }
-    } else if (near && near.tamed && near.def.rideable) {
-      prompts.push({ keyLabel: 'R', text: '背中に乗る' });
-      if (input.wasPressed('KeyR')) {
-        player.rideOn(near);
-        state.everRode = true;
-        sfx.play('ride');
+      const ability = mount.ability;
+      if (ability) prompts.push({ keyLabel: ability.keyLabel, text: ability.text });
+    } else if (near && near.tamed) {
+      if (near.def.rideable) {
+        prompts.push({ keyLabel: 'R', text: '背中に乗る' });
+        if (input.wasPressed('KeyR')) {
+          player.rideOn(near);
+          state.everRode = true;
+          sfx.play('ride');
+        }
+      }
+      // 仲間への指示：待機／追従
+      const staying = near.order === 'stay';
+      prompts.push({ keyLabel: 'T', text: staying ? 'ついてこさせる' : 'ここで待たせる' });
+      if (input.wasPressed('KeyT')) {
+        near.setOrder(staying ? 'follow' : 'stay');
+        sfx.play('order');
+        hud.toast(staying ? `${near.def.name}：ついてくる` : `${near.def.name}：ここで待つ`);
       }
     }
     if (near && !near.tamed) {
@@ -232,11 +390,17 @@ function boot() {
         }
       }
     }
+    if (held) prompts.push({ keyLabel: 'Q', text: `${ITEMS[held].name}を${TOOLS[held].verb}` });
     hud.setPrompts(prompts);
     hud.setGuide(guideText(nearWild));
 
-    rig.update(dt, input, player.pos, player.isMounted ? 1.45 : 1.0, world);
-    world.update(dt, state.visualTime, player.pos, camera, rig.viewDist);
+    // カメラは、乗っているときは虫を中心に映す
+    const mount = player.mount;
+    const focus = mount ? mount.pos : player.pos;
+    rig.update(dt, input, focus, mount ? mount.def.camLift : 1.0, world, mount ? mount.def.camDist : 1);
+    // まわりの草を見えなくする半径。高く飛んでいるときは、真下の草を消さない
+    const heroR = mount ? THREE.MathUtils.lerp(-2.2, mount.def.heroRadius, Math.max(0, 1 - mount.alt / 8)) : 2.4;
+    world.update(dt, state.visualTime, focus, camera, rig.viewDist, heroR);
     camera.updateMatrixWorld();
     updateLabels();
     measureQuality(dt);
@@ -268,7 +432,7 @@ function boot() {
   requestAnimationFrame(frame);
 
   // 動作確認用（開発時にブラウザのコンソールや自動テストから中を見るための窓口）
-  window.__bugArk = { state, player, bugs, pickups, inventory, rig, world, input, quality, applyQuality, run, step, renderer, scene, camera };
+  window.__bugArk = { state, player, bugs, pickups, inventory, tools, hud, rig, world, input, quality, applyQuality, run, step, renderer, scene, camera };
 }
 
 boot();

@@ -214,6 +214,212 @@ try {
   await advance(3);
   await shot('09-curled');
 
+  // ======== ここから、ためし版2で足した機能の確認 ========
+  /** 虫から dist だけ離れた場所（マップの中心側）に小人を置き、虫のほうを向かせる */
+  const near = (index, dist) => game(({ index, dist }) => {
+    const g = window.__bugArk;
+    const b = g.bugs.list[index];
+    const len = Math.hypot(b.pos.x, b.pos.z) || 1;
+    const ux = -b.pos.x / len;
+    const uz = -b.pos.z / len;
+    g.player.pos.set(b.pos.x + ux * dist, b.pos.y, b.pos.z + uz * dist);
+    g.player.knockX = g.player.knockZ = 0;
+    g.rig.yaw = Math.atan2(ux, uz); // 虫のほうを向く
+    g.rig.focus.copy(g.player.pos);
+  }, { index, dist });
+  const distTo = (index) => game((i) => {
+    const g = window.__bugArk;
+    return Math.hypot(g.bugs.list[i].pos.x - g.player.pos.x, g.bugs.list[i].pos.z - g.player.pos.z);
+  }, index);
+
+  // 待機の指示
+  await near(0, 2.4);
+  await advance(3);
+  await tap('KeyT');
+  check(await game(() => window.__bugArk.bugs.list[0].order === 'stay'), 'Tキーで「待機」を指示できる');
+  const stay0 = await game(() => ({ x: window.__bugArk.bugs.list[0].pos.x, z: window.__bugArk.bugs.list[0].pos.z }));
+  await near(0, 24);
+  await advance(90);
+  check(await game((p) => Math.hypot(window.__bugArk.bugs.list[0].pos.x - p.x, window.__bugArk.bugs.list[0].pos.z - p.z) < 0.3, stay0), '待機中は、離れてもその場で待つ');
+  await lookAtBug(0, 7.5, 0);
+  await advance(3);
+  const pinInfo = await game(() => {
+    const g = window.__bugArk;
+    const rec = g.hud.labelEls.get(g.bugs.list[0]);
+    return { pin: rec.el.classList.contains('pin'), cls: rec.el.className, hidden: rec.el.hidden, mode: rec.mode, d: Math.hypot(g.bugs.list[0].pos.x - g.player.pos.x, g.bugs.list[0].pos.z - g.player.pos.z), markers: g.state.markers };
+  });
+  check(pinInfo.pin, `遠くにいる仲間には、目印が出る${pinInfo.pin ? '' : ` ${JSON.stringify(pinInfo)}`}`);
+  await shot('10-marker');
+  await game(() => { window.__bugArk.rig.yaw += Math.PI; });
+  await advance(3);
+  check(await game(() => {
+    const g = window.__bugArk;
+    const rec = g.hud.labelEls.get(g.bugs.list[0]);
+    return rec.el.classList.contains('pin') && !rec.arrow.hidden;
+  }), '画面の外にいる仲間は、画面のふちに方向つきで出る');
+  await tap('KeyG');
+  check(await game(() => window.__bugArk.bugs.list[0].order === 'follow'), 'Gキー（口笛）で「追従」に戻る');
+  await until(() => {
+    const g = window.__bugArk;
+    return Math.hypot(g.bugs.list[0].pos.x - g.player.pos.x, g.bugs.list[0].pos.z - g.player.pos.z) < 4;
+  }, null, 20);
+  check(true, '呼ぶと、仲間がそばまで来る');
+
+  // 感度
+  const sens0 = await game(() => window.__bugArk.input.sensitivity);
+  await tap('Period');
+  const sens1 = await game(() => window.__bugArk.input.sensitivity);
+  await tap('Comma');
+  const sens2 = await game(() => window.__bugArk.input.sensitivity);
+  check(sens1 > sens0 && Math.abs(sens2 - sens0) < 1e-6, `「,」「.」キーで視点の感度を変えられる（${sens0} → ${sens1} → ${sens2}）`);
+  const yawA = await game(() => {
+    const g = window.__bugArk;
+    const y0 = g.rig.yaw;
+    g.input.lookDX = 5000; // わざと異常に大きな値を入れる
+    g.step(1 / 30);
+    g.input.endFrame();
+    return Math.abs(g.rig.yaw - y0);
+  });
+  check(yawA < 1.0, `異常に大きなマウス入力が来ても、視点が急に反対を向かない（1コマの回転 ${yawA.toFixed(2)}）`);
+
+  // 移動しながら視点を回しつづけて、向きが急に飛ばないかを調べる（前後左右、左右どちら回しも）
+  const turnJump = await game(() => {
+    const g = window.__bugArk;
+    const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+    let worstCam = 0;
+    let worstBody = 0;
+    for (const key of ['KeyW', 'KeyS', 'KeyA', 'KeyD']) {
+      for (const dir of [1, -1]) {
+        g.input.keys.add(key);
+        let camYaw = g.rig.yaw;
+        let bodyYaw = g.player.yaw;
+        for (let i = 0; i < 240; i++) {
+          g.input.lookDX = 40 * dir;
+          g.input.lookDY = Math.sin(i * 0.2) * 20;
+          g.state.time += 1 / 60;
+          g.step(1 / 60);
+          g.input.endFrame();
+          if (i > 20) {
+            worstCam = Math.max(worstCam, Math.abs(wrap(g.rig.yaw - camYaw)));
+            worstBody = Math.max(worstBody, Math.abs(wrap(g.player.yaw - bodyYaw)));
+          }
+          camYaw = g.rig.yaw;
+          bodyYaw = g.player.yaw;
+        }
+        g.input.keys.delete(key);
+      }
+    }
+    return { worstCam, worstBody };
+  });
+  check(turnJump.worstCam < 0.2 && turnJump.worstBody < 0.5, `移動しながら視点を回しても、向きが急に飛ばない（1コマの最大：視点 ${turnJump.worstCam.toFixed(2)}・体 ${turnJump.worstBody.toFixed(2)}）`);
+
+  // ダンゴムシの特技：転がる
+  await near(0, 2.4);
+  await advance(3);
+  await tap('KeyR');
+  await page.keyboard.down('ShiftLeft');
+  await page.keyboard.down('KeyW');
+  await until(() => {
+    const b = window.__bugArk.bugs.list[0];
+    return b.rolling && b.curl > 0.9 && b.speedNow > 11;
+  }, null, 8);
+  check(true, '乗ってShiftで、ダンゴムシが丸まって速く転がる');
+  await shot('11-rolling');
+  await page.keyboard.up('KeyW');
+  await page.keyboard.up('ShiftLeft');
+  await advance(30);
+  await tap('KeyR');
+  check(await game(() => !window.__bugArk.player.isMounted && !window.__bugArk.bugs.list[0].rolling), '降りると、転がるのをやめる');
+  // この先の確認のじゃまにならないよう、待たせておく
+  await game(() => window.__bugArk.bugs.list[0].setOrder('stay'));
+
+  // クラフト（材料は確認用に直接わたす。拾う動作は上で確認ずみ）
+  await game(() => {
+    const inv = window.__bugArk.inventory;
+    inv.add('twig', 2);
+    inv.add('mushroom', 2);
+    inv.add('leaf', 1);
+    inv.add('pebble', 3);
+    inv.add('berry', 3);
+  });
+  await tap('KeyC');
+  check(await game(() => window.__bugArk.hud.craftOpen), 'Cキーで道具作りの画面が開く');
+  await tap('Digit1');
+  await tap('Digit2');
+  await shot('12-craft');
+  check(await game(() => {
+    const inv = window.__bugArk.inventory;
+    return inv.count('stick') === 1 && inv.count('sporeBag') === 1;
+  }), '材料から、棒と胞子袋を作れる');
+  await tap('KeyC');
+
+  // カブトムシ：気絶 → 餌 → 仲間 → 飛ぶ
+  const bi = await game(() => window.__bugArk.bugs.list.findIndex((b) => b.typeId === 'beetle'));
+  check(await game(() => {
+    const g = window.__bugArk;
+    return g.bugs.list.filter((b) => b.typeId === 'beetle').every((b) => Math.hypot(b.pos.x + 40, b.pos.z + 36) > 20);
+  }), 'カブトムシが、大きな木の根元のまわりにいる');
+  await near(bi, 9);
+  await lookAtBug(bi, 9, 0);
+  await advance(3);
+  await shot('13-beetle');
+  await tap('Digit1');
+  check(await game(() => window.__bugArk.tools.equipped === 'pebble'), '1キーで石を手に持てる');
+  await tap('KeyQ');
+  await until((i) => window.__bugArk.bugs.list[i].stun > 0.3, bi, 5);
+  check(true, '石を投げると当たり、気絶ゲージがたまる');
+  check(await game(() => window.__bugArk.state.hintedAngry), '起きている間に当てると、怒って突進してくる');
+  await until(() => Math.hypot(window.__bugArk.player.knockX, window.__bugArk.player.knockZ) > 2, null, 8);
+  check(true, 'ぶつかると、はじき飛ばされる');
+  await advance(45);
+
+  await tap('Digit2');
+  await near(bi, 3.3);
+  await advance(2);
+  const stunA = await game((i) => window.__bugArk.bugs.list[i].stun, bi);
+  await tap('KeyQ');
+  await advance(4);
+  const stunB = await game((i) => window.__bugArk.bugs.list[i].stun, bi);
+  check(stunB > stunA + 0.2, `棒でたたくと、気絶ゲージがたまる（${stunA.toFixed(2)} → ${stunB.toFixed(2)}）`);
+
+  await advance(20);
+  await tap('Digit3');
+  await near(bi, 8);
+  await advance(2);
+  await tap('KeyQ');
+  await until((i) => window.__bugArk.bugs.list[i].isAsleep, bi, 6);
+  check(true, '胞子袋の煙で、カブトムシが気絶する');
+  await lookAtBug(bi, 9, 0.5);
+  await advance(6);
+  await shot('14-knocked-out');
+
+  await near(bi, 3.2);
+  await advance(3);
+  for (let i = 0; i < 3; i++) {
+    await tap('KeyF');
+    await advance(40);
+  }
+  await until((i) => window.__bugArk.bugs.list[i].tamed, bi, 6);
+  check(true, '眠っているうちに木の実を3回あげると、仲間になる');
+
+  await near(bi, 3.2);
+  await advance(3);
+  await tap('KeyR');
+  check(await game(() => window.__bugArk.player.isMounted), 'カブトムシの背中に乗れる');
+  await page.keyboard.down('Space');
+  await page.keyboard.down('KeyW');
+  await until((i) => window.__bugArk.bugs.list[i].alt > 7, bi, 12);
+  check(true, 'Spaceを押しつづけると、空を飛べる');
+  await game(() => { window.__bugArk.rig.pitch = 0.45; });
+  await advance(10);
+  await shot('15-flying');
+  await page.keyboard.up('Space');
+  await page.keyboard.up('KeyW');
+  await until((i) => window.__bugArk.bugs.list[i].alt < 0.1, bi, 15);
+  await advance(10);
+  await tap('KeyR');
+  check(await game(() => !window.__bugArk.player.isMounted), '着地すると、降りられる');
+
   check(errors.length === 0, `エラーが出ていない${errors.length ? `：${errors.slice(0, 3).join(' / ')}` : ''}`);
 } catch (err) {
   failures.push(String(err));

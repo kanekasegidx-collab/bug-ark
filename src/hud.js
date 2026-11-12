@@ -1,7 +1,23 @@
-// 画面の表示（操作の案内・持ち物・虫の名札・お知らせ）
-import { ITEMS, ITEM_ORDER } from './items.js';
+// 画面の表示（操作の案内・持ち物・道具作り・虫の名札と目印・お知らせ）
+import { ITEMS, ITEM_ORDER, RECIPES } from './items.js';
+import { TOOLS } from './tools.js';
 
 const $ = (id) => document.getElementById(id);
+
+/** 名札の下段に出す内容を、虫の状態から決める。key は「内容が変わったか」の判定に使う。 */
+function labelState(bug) {
+  if (bug.tamed) return { key: `tamed-${bug.order}`, tamed: true, text: bug.order === 'stay' ? 'なかま・待機' : 'なかま' };
+  const steps = bug.trustSteps;
+  if (bug.def.taming.method === 'knockout') {
+    if (bug.isAsleep) {
+      const sec = Math.ceil(bug.sleepTimer);
+      return { key: `sleep-${sec}-${steps.done}`, steps, extra: `気絶中 のこり${sec}秒` };
+    }
+    const pct = Math.round(bug.stun * 100);
+    return { key: `stun-${pct}-${steps.done}`, steps: steps.done > 0 ? steps : null, stun: pct };
+  }
+  return { key: `trust-${steps.done}`, steps };
+}
 
 export class Hud {
   constructor() {
@@ -15,21 +31,29 @@ export class Hud {
       itembar: $('itembar'),
       inventory: $('inventory'),
       inventoryList: $('inventory-list'),
+      craft: $('craft'),
+      craftList: $('craft-list'),
       overlay: $('overlay'),
       overlayNote: $('overlay-note'),
       startBtn: $('start-btn'),
+      sens: $('sens'),
+      sensOut: $('sens-out'),
     };
     this.promptKey = '';
     this.guideText = '';
     this.slots = {};
     this.rows = {};
+    this.craftRows = [];
     this.labelEls = new Map();
+    this.onCraft = null; // 道具作りの行をクリックしたときに呼ばれる
 
     for (const id of ITEM_ORDER) {
       const slot = document.createElement('div');
       slot.className = 'slot empty';
+      if (ITEMS[id].crafted) slot.classList.add('crafted');
       slot.title = ITEMS[id].name;
-      slot.innerHTML = `${ITEMS[id].icon}<b>0</b>`;
+      const keyBadge = TOOLS[id] ? `<em>${TOOLS[id].keyLabel}</em>` : '';
+      slot.innerHTML = `${keyBadge}${ITEMS[id].icon}<b>0</b>`;
       this.el.itembar.appendChild(slot);
       this.slots[id] = slot;
 
@@ -38,18 +62,40 @@ export class Hud {
       this.el.inventoryList.appendChild(row);
       this.rows[id] = row;
     }
+
+    RECIPES.forEach((recipe, i) => {
+      const item = ITEMS[recipe.id];
+      const row = document.createElement('li');
+      row.innerHTML = `<span class="inv-icon">${item.icon}</span><span class="inv-name">${item.name}</span><kbd>${i + 1}</kbd><span class="craft-needs"></span><span class="inv-desc">${item.desc}</span>`;
+      row.addEventListener('click', () => this.onCraft && this.onCraft(i));
+      this.el.craftList.appendChild(row);
+      this.craftRows.push(row);
+    });
   }
 
-  /** 持ち物の数を表示に反映する。changedId を渡すと、その枠が軽くはずむ。 */
-  renderItems(inventory, changedId) {
+  /** 持ち物の数を表示に反映する。changedId を渡すと、その枠が軽くはずむ。equipped は手に持っている道具。 */
+  renderItems(inventory, changedId, equipped = null) {
     for (const id of ITEM_ORDER) {
       const n = inventory.count(id);
       const slot = this.slots[id];
       slot.querySelector('b').textContent = n;
       slot.classList.toggle('empty', n === 0);
+      slot.classList.toggle('equipped', id === equipped);
       this.rows[id].querySelector('.inv-count').textContent = n;
       this.rows[id].classList.toggle('empty', n === 0);
     }
+    RECIPES.forEach((recipe, i) => {
+      const row = this.craftRows[i];
+      row.classList.toggle('empty', !inventory.canCraft(recipe));
+      row.querySelector('.craft-needs').replaceChildren(
+        ...Object.entries(recipe.needs).map(([id, need]) => {
+          const span = document.createElement('span');
+          span.className = inventory.count(id) >= need ? 'ok' : 'short';
+          span.textContent = `${ITEMS[id].name} ${inventory.count(id)}/${need}`;
+          return span;
+        })
+      );
+    });
     if (changedId) {
       const slot = this.slots[changedId];
       slot.classList.remove('bump');
@@ -60,10 +106,33 @@ export class Hud {
 
   toggleInventory() {
     this.el.inventory.hidden = !this.el.inventory.hidden;
+    if (!this.el.inventory.hidden) this.el.craft.hidden = true;
+  }
+
+  toggleCraft() {
+    this.el.craft.hidden = !this.el.craft.hidden;
+    if (!this.el.craft.hidden) this.el.inventory.hidden = true;
+  }
+
+  get craftOpen() {
+    return !this.el.craft.hidden;
   }
 
   toggleHelp() {
     this.el.help.hidden = !this.el.help.hidden;
+  }
+
+  /** 感度のつまみと、入力まわりをつなぐ */
+  bindSensitivity(input) {
+    this.showSensitivity(input.sensitivity);
+    this.el.sens.addEventListener('input', () => {
+      this.showSensitivity(input.setSensitivity(parseFloat(this.el.sens.value)));
+    });
+  }
+
+  showSensitivity(v) {
+    this.el.sens.value = String(v);
+    this.el.sensOut.textContent = v.toFixed(1);
   }
 
   setGuide(text) {
@@ -104,43 +173,79 @@ export class Hud {
     setTimeout(() => div.remove(), 4000);
   }
 
-  /** 虫の名札（標本ラベル風）。位置は毎フレーム、内容は変わったときだけ更新する。 */
-  updateBugLabel(bug, x, y, visible) {
+  /**
+   * 虫の名札。近くでは標本ラベル風の札（full）、遠くや画面の外では小さな目印（pin）になる。
+   * view = { mode: 'full' | 'pin' | 'hidden', x, y, dist, angle }
+   *   angle は、画面の外にいるときの方向（ラジアン）。画面内なら null。
+   */
+  updateBugLabel(bug, view) {
     let rec = this.labelEls.get(bug);
     if (!rec) {
       const el = document.createElement('div');
       el.className = 'tag';
-      el.innerHTML = `<span class="tag-name"></span><span class="tag-sci"></span><span class="tag-state"></span>`;
+      el.innerHTML = `<span class="tag-arrow">▲</span><span class="tag-name"></span><span class="tag-sci"></span><span class="tag-extra"></span><span class="tag-state"></span><span class="tag-dist"></span>`;
       el.querySelector('.tag-name').textContent = bug.def.name;
       el.querySelector('.tag-sci').textContent = bug.def.sciName;
       this.el.labels.appendChild(el);
-      rec = { el, key: '', shown: true };
+      rec = {
+        el,
+        key: '',
+        mode: 'full',
+        dist: -1,
+        arrow: el.querySelector('.tag-arrow'),
+        extra: el.querySelector('.tag-extra'),
+        state: el.querySelector('.tag-state'),
+        distEl: el.querySelector('.tag-dist'),
+      };
       this.labelEls.set(bug, rec);
     }
-    if (rec.shown !== visible) {
-      rec.el.hidden = !visible;
-      rec.shown = visible;
+    if (rec.mode !== view.mode) {
+      rec.mode = view.mode;
+      rec.el.hidden = view.mode === 'hidden';
+      rec.el.classList.toggle('pin', view.mode === 'pin');
     }
-    if (!visible) return;
-    rec.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
-    const steps = bug.trustSteps;
-    const key = bug.tamed ? 'tamed' : `${steps.done}/${steps.total}`;
-    if (key !== rec.key) {
-      rec.key = key;
-      const state = rec.el.querySelector('.tag-state');
-      rec.el.classList.toggle('tamed', bug.tamed);
-      if (bug.tamed) {
-        state.textContent = 'なかま';
+    if (view.mode === 'hidden') return;
+
+    const st = labelState(bug);
+    if (st.key !== rec.key) {
+      rec.key = st.key;
+      rec.el.classList.toggle('tamed', !!st.tamed);
+      if (st.tamed) {
+        rec.state.textContent = st.text;
+        rec.extra.replaceChildren();
       } else {
-        state.replaceChildren(
-          ...Array.from({ length: steps.total }, (_, i) => {
-            const pip = document.createElement('i');
-            if (i < steps.done) pip.className = 'on';
-            return pip;
-          })
+        rec.state.replaceChildren(
+          ...(st.steps
+            ? Array.from({ length: st.steps.total }, (_, i) => {
+                const pip = document.createElement('i');
+                if (i < st.steps.done) pip.className = 'on';
+                return pip;
+              })
+            : [])
         );
-        state.setAttribute('aria-label', `信頼 ${steps.done}/${steps.total}`);
+        if (st.steps) rec.state.setAttribute('aria-label', `信頼 ${st.steps.done}/${st.steps.total}`);
+        if (st.stun !== undefined) {
+          rec.extra.innerHTML = `<span class="stun-k">気絶</span><span class="stun-bar"><b style="width:${st.stun}%"></b></span>`;
+        } else if (st.extra) {
+          rec.extra.textContent = st.extra;
+        } else {
+          rec.extra.replaceChildren();
+        }
       }
+    }
+
+    if (view.mode === 'pin') {
+      const d = Math.round(view.dist);
+      if (d !== rec.dist) {
+        rec.dist = d;
+        rec.distEl.textContent = `${d}歩`;
+      }
+      const edge = view.angle !== null;
+      rec.arrow.hidden = !edge;
+      if (edge) rec.arrow.style.transform = `rotate(${(view.angle + Math.PI / 2).toFixed(2)}rad)`;
+      rec.el.style.transform = `translate(${view.x.toFixed(1)}px, ${view.y.toFixed(1)}px) translate(-50%, -50%)`;
+    } else {
+      rec.el.style.transform = `translate(${view.x.toFixed(1)}px, ${view.y.toFixed(1)}px) translate(-50%, -100%)`;
     }
   }
 

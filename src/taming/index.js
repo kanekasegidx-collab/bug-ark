@@ -4,11 +4,14 @@
 //   getAction(bug, ctx) … 今できる操作（キーと文言）か、できない理由のヒントを返す
 //   perform(bug, ctx)   … 操作を実行する。信頼を上げるときは bug.addTrust(量) を呼ぶ
 //   update(bug, dt, ctx)… 毎フレームの処理（必要な方式だけ）
+//   onHit(bug, toolId, ctx) … 石・棒・胞子袋が当たったときの反応
 // 虫ごとにどの方式を使うかは、src/bugs/bugTypes.js の taming.method で決まる。
 import { feed } from './feed.js';
+import { knockout } from './knockout.js';
 
 export const TAMING_METHODS = {
   feed,
+  knockout,
 };
 
 export function getTamingMethod(def) {

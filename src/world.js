@@ -1,7 +1,7 @@
 // 公園の一角（地面・草むら・木・石・水たまり・空・光）を作る
 // 小人の背丈は約1。草は3〜8あり、森のように見える縮尺にしている。
 import * as THREE from 'three';
-import { mulberry32, clamp, lerp, smoothstep, noise2, tint, mergeTinted, lowPolyMaterial } from './util.js';
+import { mulberry32, clamp, lerp, damp, smoothstep, noise2, tint, mergeTinted, lowPolyMaterial } from './util.js';
 
 export const WORLD = {
   radius: 62, // 歩ける範囲（半径）
@@ -35,27 +35,45 @@ function grassMask(x, z) {
 }
 
 // ---- 草や葉っぱ用のシェーダー調整（風でゆれる／カメラの近くでは透ける）----
-const foliageUniforms = { uTime: { value: 0 }, uFocusDist: { value: 7.5 } };
+const foliageUniforms = {
+  uTime: { value: 0 },
+  uFocusDist: { value: 7.5 },
+  uHero: { value: new THREE.Vector2() }, // 小人（または乗っている虫）の位置
+  uHeroR: { value: 2.4 }, // この半径の中に根元がある草は、まるごと見えなくする
+};
 
-function patchFoliage(material, { wind = false } = {}) {
+function patchFoliage(material, { wind = false, hero = true } = {}) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = foliageUniforms.uTime;
     shader.uniforms.uFocusDist = foliageUniforms.uFocusDist;
-    if (wind) {
-      shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
+    shader.uniforms.uHero = foliageUniforms.uHero;
+    shader.uniforms.uHeroR = foliageUniforms.uHeroR;
+    // 草の根元が小人の近くにあるかどうかを、頂点側で計算して渡す（1本の草がまるごと同じ濃さで消える）
+    const heroVertex = !hero
+      ? '\n        vHeroKeep = 1.0;'
+      : `
+        #ifdef USE_INSTANCING
+          vec2 rootXZ = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz;
+        #else
+          vec2 rootXZ = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz;
+        #endif
+        vHeroKeep = smoothstep(uHeroR, uHeroR + 2.2, distance(rootXZ, uHero));`;
+    const sway = wind
+      ? `
         #ifdef USE_INSTANCING
           float swayPhase = uTime * 1.5 + instanceMatrix[3].x * 0.31 + instanceMatrix[3].z * 0.27;
           float swayAmt = position.y * position.y;
           transformed.x += sin(swayPhase) * 0.55 * swayAmt;
           transformed.z += cos(swayPhase * 0.8) * 0.06 * swayAmt;
         #endif`
-      );
-    }
+      : '';
+    shader.vertexShader = 'uniform float uTime;\nuniform vec2 uHero;\nuniform float uHeroR;\nvarying float vHeroKeep;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>${sway}${heroVertex}`
+    );
     // 小人とカメラの間にある草が視界をふさがないよう、画面中央の「のぞき窓」に入る手前の草だけを
     // 網目状に透かす。画面の端の草は残るので、草むらの中にいる雰囲気は保たれる。
-    shader.fragmentShader = 'uniform float uFocusDist;\n' + shader.fragmentShader.replace(
+    shader.fragmentShader = 'uniform float uFocusDist;\nvarying float vHeroKeep;\n' + shader.fragmentShader.replace(
       '#include <clipping_planes_fragment>',
       `#include <clipping_planes_fragment>
       {
@@ -63,13 +81,13 @@ function patchFoliage(material, { wind = false } = {}) {
         vec2 off = vec2(vViewPosition.x, (vViewPosition.y + 0.07 * depth) * 0.85);
         float outsideWindow = smoothstep(0.24, 0.48, length(off) / max(depth, 0.01));
         float beyondHero = smoothstep(uFocusDist - 2.6, uFocusDist - 0.9, depth);
-        float keep = max(outsideWindow, beyondHero) * smoothstep(0.5, 2.0, length(vViewPosition));
+        float keep = max(outsideWindow, beyondHero) * smoothstep(0.5, 2.0, length(vViewPosition)) * vHeroKeep;
         float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         if (keep < ign) discard;
       }`
     );
   };
-  material.customProgramCacheKey = () => (wind ? 'foliage-wind' : 'foliage');
+  material.customProgramCacheKey = () => `foliage-${wind ? 'w' : 'n'}-${hero ? 'h' : 'n'}`;
   return material;
 }
 
@@ -548,7 +566,7 @@ export function createWorld(scene) {
   scene.add(clovers);
 
   // タンポポ（見上げる高さ）
-  const flowerMat = patchFoliage(lowPolyMaterial({ side: THREE.DoubleSide }));
+  const flowerMat = patchFoliage(lowPolyMaterial({ side: THREE.DoubleSide }), { hero: false }); // タンポポは当たり判定があるので消さない
   for (let i = 0; i < 9; i++) {
     const s = findSpot(rng, { margin: 2.5, minR: 9 });
     const m = new THREE.Mesh(makeDandelionGeometry(8.5 + rng() * 5), flowerMat);
@@ -622,8 +640,9 @@ export function createWorld(scene) {
     waterY: p.waterY,
     sun,
     /** 円の当たり判定：めり込んでいたら外へ押し出す */
-    resolve(pos, radius) {
+    resolve(pos, radius, minR = 0) {
       for (const c of colliders) {
+        if (c.r < minR) continue; // 高く飛んでいるときは、小さな障害物の上を通りこせる
         const dx = pos.x - c.x;
         const dz = pos.z - c.z;
         const min = c.r + radius;
@@ -644,9 +663,11 @@ export function createWorld(scene) {
       grassInner.castShadow = on;
       clovers.castShadow = on;
     },
-    update(dt, time, focus, camera, focusDist) {
+    update(dt, time, focus, camera, focusDist, heroRadius = 2.4) {
       foliageUniforms.uTime.value = time;
       foliageUniforms.uFocusDist.value = focusDist;
+      foliageUniforms.uHero.value.set(focus.x, focus.z);
+      foliageUniforms.uHeroR.value = damp(foliageUniforms.uHeroR.value, heroRadius, 5, dt);
       sky.position.copy(camera.position);
       // 影は小人のまわりだけ計算する
       focusSnap.set(Math.round(focus.x / 2) * 2, 0, Math.round(focus.z / 2) * 2);

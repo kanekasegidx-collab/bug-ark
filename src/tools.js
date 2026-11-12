@@ -1,0 +1,215 @@
+// 道具（石を投げる・棒でたたく・胞子袋を投げる）と、飛んでいく物・眠りの煙
+import * as THREE from 'three';
+import { itemGeometry } from './items.js';
+import { lowPolyMaterial } from './util.js';
+import { getTamingMethod } from './taming/index.js';
+
+/**
+ * 道具の一覧。数字キーで選び、Qキーか左クリックで使う。
+ *   kind: 'throw'（投げる）/ 'melee'（近くをたたく）
+ *   burst: 当たった場所から広がる範囲（胞子袋の煙）
+ */
+export const TOOLS = {
+  pebble: { key: 'Digit1', keyLabel: '1', kind: 'throw', verb: '投げる' },
+  stick: { key: 'Digit2', keyLabel: '2', kind: 'melee', verb: 'ふる' },
+  sporeBag: { key: 'Digit3', keyLabel: '3', kind: 'throw', verb: '投げる', burst: 3.4 },
+};
+export const TOOL_ORDER = ['pebble', 'stick', 'sporeBag'];
+
+const GRAVITY = 18;
+const THROW_SPEED = 14;
+const AIM_RANGE = 18; // この距離までの虫には、ねらいを自動で合わせる
+const AIM_ANGLE = 0.5; // 正面からこの角度（ラジアン）までの虫が対象
+
+const shotMat = lowPolyMaterial();
+const puffGeo = new THREE.IcosahedronGeometry(1, 1);
+
+export class Tools {
+  constructor(scene, world, pickups) {
+    this.scene = scene;
+    this.world = world;
+    this.pickups = pickups;
+    this.equipped = null; // いま手に持っている道具
+    this.cooldown = 0;
+    this.shots = []; // 飛んでいる物
+    this.puffs = []; // 眠りの煙
+    this.events = []; // 画面側に伝えたい出来事
+  }
+
+  /** 道具を選ぶ。同じものをもう一度選ぶと、しまう。 */
+  select(id, inventory) {
+    if (this.equipped === id) this.equipped = null;
+    else if (inventory.count(id) > 0) this.equipped = id;
+    else this.events.push({ type: 'empty', id });
+  }
+
+  /** ねらえる虫を探す（まだ仲間でなく、起きていて、正面の近くにいるもの） */
+  findAim(ctx, fx, fz) {
+    const pl = ctx.player;
+    let best = null;
+    let bestScore = AIM_ANGLE;
+    for (const b of ctx.bugs.list) {
+      if (b.tamed || b.isAsleep) continue;
+      const dx = b.pos.x - pl.pos.x;
+      const dz = b.pos.z - pl.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > AIM_RANGE || d < 0.5) continue;
+      const angle = Math.acos(Math.min(1, Math.max(-1, (dx * fx + dz * fz) / d)));
+      if (angle < bestScore) {
+        bestScore = angle;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  /** いま持っている道具を使う。camYaw はカメラの向き（正面に向かって使う）。 */
+  use(ctx, camYaw) {
+    const id = this.equipped;
+    const pl = ctx.player;
+    if (!id || this.cooldown > 0 || pl.isMounted) return;
+    if (ctx.inventory.count(id) <= 0) {
+      this.equipped = null;
+      return;
+    }
+    let fx = -Math.sin(camYaw);
+    let fz = -Math.cos(camYaw);
+    const tool = TOOLS[id];
+
+    if (tool.kind === 'melee') {
+      this.cooldown = 0.55;
+      // 正面の近くにいる虫をたたく
+      let hit = null;
+      let hitD = Infinity;
+      for (const b of ctx.bugs.list) {
+        if (b.tamed) continue;
+        const dx = b.pos.x - pl.pos.x;
+        const dz = b.pos.z - pl.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > b.def.radius + 1.8 || d < 1e-3) continue;
+        if ((dx * fx + dz * fz) / d < 0.25) continue;
+        if (d < hitD) {
+          hitD = d;
+          hit = b;
+        }
+      }
+      pl.swing(fx, fz);
+      this.events.push({ type: 'swing' });
+      if (hit) this.applyHit(hit, id, ctx);
+      return;
+    }
+
+    // 投げる
+    this.cooldown = 0.45;
+    ctx.inventory.remove(id, 1);
+    if (ctx.inventory.count(id) <= 0) this.equipped = null;
+    const aim = this.findAim(ctx, fx, fz);
+    const start = new THREE.Vector3(pl.pos.x, pl.pos.y + 1.0, pl.pos.z);
+    const vel = new THREE.Vector3();
+    if (aim) {
+      const dx = aim.pos.x - start.x;
+      const dz = aim.pos.z - start.z;
+      const d = Math.max(0.5, Math.hypot(dx, dz));
+      const dy = aim.pos.y + aim.def.hitHeight - start.y;
+      const t = d / THROW_SPEED;
+      fx = dx / d;
+      fz = dz / d;
+      vel.set(fx * THROW_SPEED, (dy + 0.5 * GRAVITY * t * t) / t, fz * THROW_SPEED);
+    } else {
+      vel.set(fx * THROW_SPEED * 0.9, 4.4, fz * THROW_SPEED * 0.9);
+    }
+    start.x += fx * 0.45;
+    start.z += fz * 0.45;
+    pl.swing(fx, fz);
+    const mesh = new THREE.Mesh(itemGeometry(id), shotMat);
+    mesh.castShadow = true;
+    mesh.position.copy(start);
+    this.scene.add(mesh);
+    this.shots.push({ id, mesh, pos: start, vel, life: 4 });
+    this.events.push({ type: 'throw', id });
+  }
+
+  applyHit(bug, toolId, ctx) {
+    getTamingMethod(bug.def).onHit(bug, toolId, ctx);
+    this.events.push({ type: 'hit', bug, id: toolId });
+  }
+
+  /** 飛んでいた物が、虫か地面に当たったとき */
+  land(shot, bug, ctx) {
+    const burst = TOOLS[shot.id].burst;
+    if (burst) {
+      // 胞子袋：その場に煙が広がり、範囲内の虫すべてに効く
+      for (const b of ctx.bugs.list) {
+        if (b.tamed) continue;
+        if (Math.hypot(b.pos.x - shot.pos.x, b.pos.z - shot.pos.z) < burst + b.def.radius) this.applyHit(b, shot.id, ctx);
+      }
+      this.addPuff(shot.pos, burst);
+      this.events.push({ type: 'puff' });
+    } else if (bug) {
+      this.applyHit(bug, shot.id, ctx);
+    } else if (this.world.isFree(shot.pos.x, shot.pos.z, 0.3)) {
+      // 外れた石は、その場に落ちる（拾い直せる）
+      this.pickups.drop(shot.id, shot.pos.x, shot.pos.z);
+    }
+    this.scene.remove(shot.mesh);
+  }
+
+  addPuff(pos, radius) {
+    for (let i = 0; i < 7; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: i % 2 ? 0xd9c2f0 : 0xb99be0, transparent: true, opacity: 0.5, depthWrite: false });
+      const mesh = new THREE.Mesh(puffGeo, mat);
+      const a = (i / 7) * Math.PI * 2;
+      const r = i === 0 ? 0 : radius * 0.45;
+      mesh.position.set(pos.x + Math.cos(a) * r, pos.y + 0.6 + (i % 3) * 0.35, pos.z + Math.sin(a) * r);
+      this.scene.add(mesh);
+      this.puffs.push({ mesh, mat, age: 0, life: 1.9 + (i % 3) * 0.25, size: radius * (0.42 + (i % 3) * 0.1) });
+    }
+  }
+
+  update(dt, ctx) {
+    this.cooldown = Math.max(0, this.cooldown - dt);
+
+    for (let i = this.shots.length - 1; i >= 0; i--) {
+      const s = this.shots[i];
+      s.vel.y -= GRAVITY * dt;
+      s.pos.addScaledVector(s.vel, dt);
+      s.life -= dt;
+      s.mesh.position.copy(s.pos);
+      s.mesh.rotation.x += dt * 9;
+      s.mesh.rotation.z += dt * 6;
+      let hitBug = null;
+      for (const b of ctx.bugs.list) {
+        if (b.tamed) continue;
+        const dx = b.pos.x - s.pos.x;
+        const dy = b.pos.y + b.def.hitHeight - s.pos.y;
+        const dz = b.pos.z - s.pos.z;
+        const reach = b.def.radius * 0.9 + 0.25;
+        if (dx * dx + dy * dy + dz * dz < reach * reach) {
+          hitBug = b;
+          break;
+        }
+      }
+      const ground = this.world.heightAt(s.pos.x, s.pos.z);
+      if (hitBug || s.pos.y <= ground + 0.05 || s.life <= 0) {
+        if (s.pos.y < ground) s.pos.y = ground;
+        this.land(s, hitBug, ctx);
+        this.shots.splice(i, 1);
+      }
+    }
+
+    for (let i = this.puffs.length - 1; i >= 0; i--) {
+      const p = this.puffs[i];
+      p.age += dt;
+      const t = p.age / p.life;
+      if (t >= 1) {
+        this.scene.remove(p.mesh);
+        p.mat.dispose();
+        this.puffs.splice(i, 1);
+        continue;
+      }
+      p.mesh.scale.setScalar(p.size * (0.35 + 0.65 * Math.sqrt(t)));
+      p.mesh.position.y += dt * 0.5;
+      p.mat.opacity = 0.5 * (1 - t) * (1 - t);
+    }
+  }
+}

@@ -22,6 +22,19 @@ export class Inventory {
     return true;
   }
 
+  /** レシピの材料がそろっているか */
+  canCraft(recipe) {
+    return Object.entries(recipe.needs).every(([id, n]) => this.count(id) >= n);
+  }
+
+  /** 材料を使って道具を1つ作る。材料が足りなければ何もせず false を返す */
+  craft(recipe) {
+    if (!this.canCraft(recipe)) return false;
+    for (const [id, n] of Object.entries(recipe.needs)) this.remove(id, n);
+    this.add(recipe.id, 1);
+    return true;
+  }
+
   onChange(fn) {
     this.listeners.push(fn);
   }

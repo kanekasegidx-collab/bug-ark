@@ -9,19 +9,19 @@ export class Bugs {
     const rng = mulberry32(4242);
     for (const [typeId, def] of Object.entries(BUG_TYPES)) {
       for (let i = 0; i < def.count; i++) {
-        // 1匹目はスタート地点の近くに出して、すぐ出会えるようにする
-        const spot = i === 0 ? { x: 10, z: 7 } : world.findSpot(rng, { margin: 2.5, minR: 16, maxR: 52 });
+        const spot = def.spawn(world, rng, i);
         this.list.push(new Bug(scene, world, typeId, spot.x, spot.z, rng));
       }
     }
   }
 
+  /** いちばん近い虫を返す。距離は「体の表面まで」で測る（大きな虫でも同じ感覚で近づける） */
   nearest(pos, range, filter) {
     let best = null;
     let bestD = range;
     for (const b of this.list) {
       if (filter && !filter(b)) continue;
-      const d = Math.hypot(b.pos.x - pos.x, b.pos.z - pos.z);
+      const d = Math.hypot(b.pos.x - pos.x, b.pos.z - pos.z) - b.def.radius;
       if (d < bestD) {
         bestD = d;
         best = b;

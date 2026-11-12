@@ -12,11 +12,14 @@ export class CameraRig {
     this.focus = new THREE.Vector3();
     this.ready = false;
     this.viewDist = this.dist;
+    this.distScale = 1;
   }
 
-  update(dt, input, target, lift, world) {
-    this.yaw -= input.lookDX * 0.0026;
-    this.pitch += input.lookDY * 0.0022;
+  update(dt, input, target, lift, world, distScale = 1) {
+    // 1フレームで回せる量には上限をつける（万一おかしな入力が来ても、視点が急に反対を向かないようにする）
+    const sens = input.sensitivity || 1;
+    this.yaw -= clamp(input.lookDX, -240, 240) * 0.0026 * sens;
+    this.pitch += clamp(input.lookDY, -240, 240) * 0.0022 * sens;
     // 矢印キーでも視点を回せる（マウスが使いにくい環境向け）
     if (input.down('ArrowLeft')) this.yaw += 1.9 * dt;
     if (input.down('ArrowRight')) this.yaw -= 1.9 * dt;
@@ -24,7 +27,8 @@ export class CameraRig {
     if (input.down('ArrowDown')) this.pitch += 1.2 * dt;
     this.pitch = clamp(this.pitch, -0.3, 1.35);
     if (input.wheel) this.distTarget = clamp(this.distTarget * (1 + input.wheel * 0.12), 3, 16);
-    this.dist = damp(this.dist, this.distTarget, 10, dt);
+    this.distScale = damp(this.distScale, distScale, 4, dt); // 大きな虫に乗ったときは、少し引いて映す
+    this.dist = damp(this.dist, this.distTarget * this.distScale, 10, dt);
 
     const fx = target.x;
     const fy = target.y + lift;
