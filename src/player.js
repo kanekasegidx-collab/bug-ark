@@ -1,0 +1,208 @@
+// 主人公の小人：見た目・移動・ジャンプ・虫に乗る
+import * as THREE from 'three';
+import { damp, angleDamp, tint, lowPolyMaterial } from './util.js';
+
+const WALK_SPEED = 4.2;
+const RUN_SPEED = 7.2;
+const JUMP_SPEED = 6.6;
+const GRAVITY = 18;
+const RADIUS = 0.3;
+
+function part(geo, colorBottom, colorTop, mat) {
+  const m = new THREE.Mesh(tint(geo, colorBottom, colorTop), mat);
+  m.castShadow = true;
+  return m;
+}
+
+function buildModel() {
+  const g = new THREE.Group();
+  const mat = lowPolyMaterial();
+  const parts = {};
+
+  const torso = part(new THREE.CylinderGeometry(0.17, 0.25, 0.46, 7), 0x3b7a48, 0x62ab5c, mat);
+  torso.position.y = 0.66;
+  g.add(torso);
+
+  const pack = part(new THREE.BoxGeometry(0.24, 0.26, 0.14), 0x8a5f38, 0xa87748, mat);
+  pack.position.set(0, 0.7, -0.22);
+  g.add(pack);
+
+  const head = part(new THREE.IcosahedronGeometry(0.19, 1), 0xefc79d, undefined, mat);
+  head.position.y = 1.05;
+  g.add(head);
+
+  // どんぐりの帽子
+  const hat = part(new THREE.SphereGeometry(0.235, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), 0x6d4a2b, 0x8a6238, mat);
+  hat.scale.y = 0.8;
+  hat.position.y = 1.08;
+  g.add(hat);
+  const stalk = part(new THREE.CylinderGeometry(0.02, 0.03, 0.1, 5), 0x5a3d24, undefined, mat);
+  stalk.position.y = 1.31;
+  g.add(stalk);
+
+  for (const s of [1, -1]) {
+    const eye = part(new THREE.BoxGeometry(0.035, 0.05, 0.02), 0x2a2420, undefined, mat);
+    eye.position.set(s * 0.07, 1.04, 0.18);
+    g.add(eye);
+  }
+
+  const limb = (w, h, d, colorBottom, colorTop) => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    geo.translate(0, -h / 2, 0); // 付け根を回転の中心にする
+    return part(geo, colorBottom, colorTop, mat);
+  };
+  parts.legL = limb(0.12, 0.44, 0.13, 0x4a382a, 0x6b523c);
+  parts.legR = limb(0.12, 0.44, 0.13, 0x4a382a, 0x6b523c);
+  parts.legL.position.set(0.09, 0.44, 0);
+  parts.legR.position.set(-0.09, 0.44, 0);
+  parts.armL = limb(0.09, 0.36, 0.09, 0xefc79d, 0x4c9152);
+  parts.armR = limb(0.09, 0.36, 0.09, 0xefc79d, 0x4c9152);
+  parts.armL.position.set(0.25, 0.85, 0);
+  parts.armR.position.set(-0.25, 0.85, 0);
+  g.add(parts.legL, parts.legR, parts.armL, parts.armR);
+
+  return { group: g, parts };
+}
+
+export class Player {
+  constructor(scene, world) {
+    const { group, parts } = buildModel();
+    this.group = group;
+    this.parts = parts;
+    this.world = world;
+    this.pos = new THREE.Vector3(0, world.heightAt(0, 0), 0);
+    this.yaw = Math.PI;
+    this.velY = 0;
+    this.onGround = true;
+    this.hSpeed = 0; // 水平方向の速さ（虫をおどろかせる判定にも使う）
+    this.dirX = 0;
+    this.dirZ = 1;
+    this.walkPhase = 0;
+    this.landed = false; // このフレームで着地したか
+    this.mount = null; // 乗っている虫
+    scene.add(group);
+  }
+
+  get isMounted() {
+    return this.mount !== null;
+  }
+
+  rideOn(bug) {
+    this.mount = bug;
+    bug.setMounted(true);
+    this.velY = 0;
+    this.onGround = true;
+  }
+
+  dismount() {
+    const bug = this.mount;
+    if (!bug) return;
+    bug.setMounted(false);
+    this.mount = null;
+    // 虫の右側に降りる
+    this.pos.set(bug.pos.x + Math.cos(bug.yaw) * 1.4, 0, bug.pos.z - Math.sin(bug.yaw) * 1.4);
+    this.world.resolve(this.pos, RADIUS);
+    this.pos.y = this.world.heightAt(this.pos.x, this.pos.z);
+    this.hSpeed = 0;
+  }
+
+  update(dt, input, camYaw, bugs) {
+    const world = this.world;
+    let ix = (input.down('KeyD') ? 1 : 0) - (input.down('KeyA') ? 1 : 0);
+    let iz = (input.down('KeyW') ? 1 : 0) - (input.down('KeyS') ? 1 : 0);
+    const len = Math.hypot(ix, iz);
+    if (len > 0) {
+      ix /= len;
+      iz /= len;
+    }
+    // カメラの向きを基準に、進む方向を決める
+    const dx = -Math.sin(camYaw) * iz + Math.cos(camYaw) * ix;
+    const dz = -Math.cos(camYaw) * iz - Math.sin(camYaw) * ix;
+    this.landed = false;
+
+    if (this.mount) {
+      const bug = this.mount;
+      bug.drive(dt, dx, dz, len > 0);
+      this.pos.set(bug.pos.x, bug.pos.y + bug.def.seatHeight - 0.4, bug.pos.z);
+      this.yaw = bug.yaw;
+      this.hSpeed = bug.speedNow;
+      this.animate(dt, 'ride');
+      return;
+    }
+
+    let target = len > 0 ? (input.down('ShiftLeft') || input.down('ShiftRight') ? RUN_SPEED : WALK_SPEED) : 0;
+    const wading = world.heightAt(this.pos.x, this.pos.z) < world.waterY - 0.05;
+    if (wading) target *= 0.6;
+    this.hSpeed = damp(this.hSpeed, target, 12, dt);
+    if (len > 0) {
+      this.dirX = dx;
+      this.dirZ = dz;
+      this.yaw = angleDamp(this.yaw, Math.atan2(dx, dz), 14, dt);
+    }
+    this.pos.x += this.dirX * this.hSpeed * dt;
+    this.pos.z += this.dirZ * this.hSpeed * dt;
+    world.resolve(this.pos, RADIUS);
+    for (const b of bugs) {
+      const ox = this.pos.x - b.pos.x;
+      const oz = this.pos.z - b.pos.z;
+      const min = b.def.radius + RADIUS;
+      const d = Math.hypot(ox, oz);
+      if (d < min && d > 1e-4) {
+        this.pos.x = b.pos.x + (ox / d) * min;
+        this.pos.z = b.pos.z + (oz / d) * min;
+      }
+    }
+
+    const ground = world.heightAt(this.pos.x, this.pos.z);
+    if (this.onGround && input.wasPressed('Space')) {
+      this.velY = JUMP_SPEED;
+      this.onGround = false;
+    }
+    if (this.onGround) {
+      this.pos.y = ground; // 坂でも足が地面から離れないようにする
+      this.velY = 0;
+    } else {
+      this.velY -= GRAVITY * dt;
+      this.pos.y += this.velY * dt;
+      if (this.pos.y <= ground) {
+        this.pos.y = ground;
+        this.velY = 0;
+        this.onGround = true;
+        this.landed = true;
+      }
+    }
+    this.animate(dt, this.onGround ? 'ground' : 'air');
+  }
+
+  animate(dt, mode) {
+    const p = this.parts;
+    let legL = 0, legR = 0, armL = 0, armR = 0, spread = 0, bob = 0;
+    if (mode === 'ride') {
+      legL = legR = -1.25;
+      spread = 0.55;
+      armL = armR = -0.55;
+    } else if (mode === 'air') {
+      legL = 0.5;
+      legR = -0.3;
+      armL = armR = -2.4;
+    } else {
+      const amt = Math.min(1, this.hSpeed / WALK_SPEED);
+      this.walkPhase += dt * (5 + this.hSpeed * 1.5) * (amt > 0.05 ? 1 : 0);
+      const s = Math.sin(this.walkPhase) * amt;
+      legL = s * 0.8;
+      legR = -s * 0.8;
+      armL = -s * 0.65;
+      armR = s * 0.65;
+      bob = Math.abs(Math.cos(this.walkPhase)) * 0.035 * amt;
+    }
+    const r = 1 - Math.exp(-18 * dt);
+    p.legL.rotation.x += (legL - p.legL.rotation.x) * r;
+    p.legR.rotation.x += (legR - p.legR.rotation.x) * r;
+    p.armL.rotation.x += (armL - p.armL.rotation.x) * r;
+    p.armR.rotation.x += (armR - p.armR.rotation.x) * r;
+    p.legL.rotation.z += (spread - p.legL.rotation.z) * r;
+    p.legR.rotation.z += (-spread - p.legR.rotation.z) * r;
+    this.group.position.set(this.pos.x, this.pos.y + bob, this.pos.z);
+    this.group.rotation.y = this.yaw;
+  }
+}

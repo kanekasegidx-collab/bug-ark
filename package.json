@@ -1,0 +1,17 @@
+{
+  "name": "bug-ark",
+  "private": true,
+  "type": "module",
+  "description": "小人になって虫を飼いならす3Dゲーム（ブラウザ用）",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "dev": "node tools/build.mjs --serve",
+    "test": "node tools/smoke-test.mjs"
+  },
+  "dependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
