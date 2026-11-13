@@ -13,8 +13,12 @@ export const TOOLS = {
   pebble: { key: 'Digit1', keyLabel: '1', kind: 'throw', verb: '投げる' },
   stick: { key: 'Digit2', keyLabel: '2', kind: 'melee', verb: 'ふる', power: 2, reach: 1.8 },
   sporeBag: { key: 'Digit3', keyLabel: '3', kind: 'throw', verb: '投げる', burst: 3.4 },
+  trap: { key: 'Digit4', keyLabel: '4', kind: 'place', verb: 'しかける' },
 };
-export const TOOL_ORDER = ['pebble', 'stick', 'sporeBag'];
+export const TOOL_ORDER = ['pebble', 'stick', 'sporeBag', 'trap'];
+/** 敵に当てたときのダメージ（punch＝素手、horn＝カブトムシのツノ、roll＝ダンゴムシの転がり） */
+export const HIT_DAMAGE = { punch: 1, stick: 2, pebble: 2, sporeBag: 0, horn: 4, roll: 3 };
+const SPORE_SLEEP_SECONDS = 6; // 眠りの煙で、敵が動けなくなる時間
 /** 何も持っていないときは、素手で殴る（棒より弱く、届く距離も短い） */
 export const PUNCH = { kind: 'melee', verb: '殴る', power: 1, reach: 1.5 };
 
@@ -53,7 +57,7 @@ export class Tools {
     let best = null;
     let bestScore = AIM_ANGLE;
     for (const b of ctx.bugs.list) {
-      if (b.tamed || b.isAsleep) continue;
+      if (b.tamed || b.dead || (b.isAsleep && !b.def.hostile)) continue;
       const dx = b.pos.x - pl.pos.x;
       const dz = b.pos.z - pl.pos.z;
       const d = Math.hypot(dx, dz);
@@ -72,7 +76,7 @@ export class Tools {
     let hit = null;
     let hitD = Infinity;
     for (const b of ctx.bugs.list) {
-      if (b.tamed || b === except) continue;
+      if (b.tamed || b.dead || b === except) continue;
       const dx = b.pos.x - x;
       const dz = b.pos.z - z;
       const d = Math.hypot(dx, dz);
@@ -112,6 +116,23 @@ export class Tools {
     let fx = -Math.sin(camYaw);
     let fz = -Math.cos(camYaw);
     const tool = id ? TOOLS[id] : PUNCH;
+
+    if (tool.kind === 'place') {
+      // 罠などを、正面の地面にしかける（しかけた物は、Eキーで拾い直せる）
+      const x = pl.pos.x + fx * 1.7;
+      const z = pl.pos.z + fz * 1.7;
+      if (!this.world.isFree(x, z, 0.6) || this.world.inPuddle(x, z, 0.5)) {
+        this.events.push({ type: 'blocked' });
+        return;
+      }
+      this.cooldown = 0.5;
+      ctx.inventory.remove(id, 1);
+      if (ctx.inventory.count(id) <= 0) this.equipped = null;
+      pl.swing(fx, fz);
+      this.pickups.drop(id, x, z);
+      this.events.push({ type: 'placed', id });
+      return;
+    }
 
     if (tool.kind === 'melee') {
       this.cooldown = id ? 0.55 : 0.42;
@@ -168,7 +189,7 @@ export class Tools {
     const reach = bug.def.radius + atk.reach;
     let hitAny = false;
     for (const b of ctx.bugs.list) {
-      if (b.tamed || b === bug) continue;
+      if (b.tamed || b.dead || b === bug) continue;
       const dx = b.pos.x - bug.pos.x;
       const dz = b.pos.z - bug.pos.z;
       const d = Math.hypot(dx, dz);
@@ -191,7 +212,7 @@ export class Tools {
     const fz = Math.cos(bug.yaw);
     let hit = false;
     for (const b of ctx.bugs.list) {
-      if (b.tamed || b === bug) continue;
+      if (b.tamed || b.dead || b === bug) continue;
       const dx = b.pos.x - bug.pos.x;
       const dz = b.pos.z - bug.pos.z;
       const d = Math.hypot(dx, dz);
@@ -216,7 +237,13 @@ export class Tools {
   }
 
   applyHit(bug, toolId, ctx) {
-    getTamingMethod(bug.def).onHit(bug, toolId, ctx);
+    if (bug.def.hostile) {
+      // 敵にはダメージ。胞子袋は、しばらく動けなくする
+      const from = ctx.player.mount || ctx.player;
+      bug.takeDamage(HIT_DAMAGE[toolId] ?? 1, from.pos.x, from.pos.z, toolId === 'sporeBag' ? SPORE_SLEEP_SECONDS : 0);
+    } else {
+      getTamingMethod(bug.def).onHit(bug, toolId, ctx);
+    }
     this.events.push({ type: 'hit', bug, id: toolId });
   }
 
@@ -226,7 +253,7 @@ export class Tools {
     if (burst) {
       // 胞子袋：その場に煙が広がり、範囲内の虫すべてに効く
       for (const b of ctx.bugs.list) {
-        if (b.tamed) continue;
+        if (b.tamed || b.dead) continue;
         if (Math.hypot(b.pos.x - shot.pos.x, b.pos.z - shot.pos.z) < burst + b.def.radius) this.applyHit(b, shot.id, ctx);
       }
       this.addPuff(shot.pos, burst);
@@ -266,7 +293,7 @@ export class Tools {
       s.mesh.rotation.z += dt * 6;
       let hitBug = null;
       for (const b of ctx.bugs.list) {
-        if (b.tamed) continue;
+        if (b.tamed || b.dead) continue;
         const dx = b.pos.x - s.pos.x;
         const dy = b.pos.y + b.def.hitHeight - s.pos.y;
         const dz = b.pos.z - s.pos.z;

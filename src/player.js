@@ -102,6 +102,11 @@ export class Player {
     this.knockZ = 0;
     this.swingT = 0; // 道具をふる動きの残り時間
     this.tiltQ = null; // 木につかまった虫に乗っているときの、体の傾き
+    this.maxHp = 100; // 体力の上限
+    this.hp = 100;
+    this.dead = false; // 体力がなくなって、たおれたか
+    this.sinceHurt = 99; // 最後にダメージを受けてからの時間
+    this.events = []; // 画面側に伝えたい出来事（'hurt' / 'down'）
     scene.add(group);
   }
 
@@ -123,6 +128,38 @@ export class Player {
     this.knockZ = dirZ * power;
     this.velY = 6;
     this.onGround = false;
+  }
+
+  /** 敵にかみつかれる。虫に乗っているときは、虫が守ってくれてダメージが半分になる */
+  hurt(amount, dirX, dirZ) {
+    if (this.dead || this.sinceHurt < 0.35) return;
+    this.hp = Math.max(0, this.hp - (this.mount ? amount * 0.5 : amount));
+    this.sinceHurt = 0;
+    this.knock(dirX, dirZ, 6);
+    this.events.push('hurt');
+    if (this.hp <= 0) {
+      this.dead = true;
+      this.events.push('down');
+    }
+  }
+
+  heal(amount) {
+    this.hp = Math.min(this.maxHp, this.hp + amount);
+  }
+
+  /** たおれたあと、指定の場所で元気になって目をさます */
+  reviveAt(x, z) {
+    if (this.mount) this.dismount();
+    this.pos.set(x, this.world.heightAt(x, z), z);
+    this.world.resolve(this.pos, RADIUS);
+    this.pos.y = this.world.heightAt(this.pos.x, this.pos.z);
+    this.hp = this.maxHp;
+    this.dead = false;
+    this.velY = 0;
+    this.onGround = true;
+    this.knockX = this.knockZ = 0;
+    this.hSpeed = 0;
+    this.sinceHurt = 0;
   }
 
   get isMounted() {
@@ -163,6 +200,9 @@ export class Player {
     const dx = -Math.sin(camYaw) * iz + Math.cos(camYaw) * ix;
     const dz = -Math.cos(camYaw) * iz - Math.sin(camYaw) * ix;
     this.landed = false;
+    // しばらくダメージを受けていなければ、体力が少しずつ回復する
+    this.sinceHurt += dt;
+    if (this.sinceHurt > 8 && this.hp < this.maxHp) this.heal(2.5 * dt);
 
     if (this.mount) {
       const bug = this.mount;
@@ -200,6 +240,7 @@ export class Player {
     this.knockZ = damp(this.knockZ, 0, 3.5, dt);
     world.resolve(this.pos, RADIUS);
     for (const b of bugs) {
+      if (b.dead) continue;
       const ox = this.pos.x - b.pos.x;
       const oz = this.pos.z - b.pos.z;
       const min = b.def.radius + RADIUS;

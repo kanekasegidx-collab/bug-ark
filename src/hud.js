@@ -8,7 +8,15 @@ const $ = (id) => document.getElementById(id);
 /** 名札の下段に出す内容を、虫の状態から決める。key は「内容が変わったか」の判定に使う。 */
 function labelState(bug) {
   if (bug.tamed) return { key: `tamed-${bug.order}`, tamed: true, text: bug.order === 'stay' ? 'なかま・待機' : 'なかま' };
+  if (bug.def.hostile) {
+    const pct = Math.max(0, Math.round((bug.hp / bug.def.hostile.hp) * 100));
+    return { key: `hp-${pct}-${bug.isAsleep ? 1 : 0}`, hostile: true, hp: pct, steps: null };
+  }
   const steps = bug.trustSteps;
+  if (bug.trapTimer > 0) {
+    const sec = Math.ceil(bug.trapTimer);
+    return { key: `trap-${sec}-${steps.done}`, steps, extra: `罠にかかった のこり${sec}秒` };
+  }
   if (bug.def.taming.method === 'knockout') {
     if (bug.isAsleep) {
       const sec = Math.ceil(bug.sleepTimer);
@@ -41,9 +49,15 @@ export class Hud {
       overlayNote: $('overlay-note'),
       startBtn: $('start-btn'),
       sens: $('sens'),
+      hpFill: $('hp-fill'),
+      hpNum: $('hp-num'),
+      vitals: $('vitals'),
+      hurt: $('hurt'),
+      resetBtn: $('reset-btn'),
       sensOut: $('sens-out'),
     };
     this.promptKey = '';
+    this.hpShown = -1;
     this.guideText = '';
     this.slots = {};
     this.rows = {};
@@ -177,6 +191,23 @@ export class Hud {
     }
   }
 
+  /** 体力の表示を更新する（数字が変わったときだけ書きかえる） */
+  setHp(hp, max) {
+    const n = Math.ceil(hp);
+    if (n === this.hpShown) return;
+    this.hpShown = n;
+    this.el.hpFill.style.width = `${Math.max(0, Math.min(100, (hp / max) * 100))}%`;
+    this.el.hpNum.textContent = n;
+    this.el.vitals.classList.toggle('low', hp / max < 0.3);
+  }
+
+  /** ダメージを受けたとき、画面のふちを赤く光らせる */
+  flashHurt() {
+    this.el.hurt.classList.remove('on');
+    void this.el.hurt.offsetWidth;
+    this.el.hurt.classList.add('on');
+  }
+
   toggleInventory() {
     this.el.inventory.hidden = !this.el.inventory.hidden;
     if (!this.el.inventory.hidden) this.el.craft.hidden = true;
@@ -287,6 +318,7 @@ export class Hud {
     if (st.key !== rec.key) {
       rec.key = st.key;
       rec.el.classList.toggle('tamed', !!st.tamed);
+      rec.el.classList.toggle('hostile', !!st.hostile);
       if (st.tamed) {
         rec.state.textContent = st.text;
         rec.extra.replaceChildren();
@@ -301,7 +333,9 @@ export class Hud {
             : [])
         );
         if (st.steps) rec.state.setAttribute('aria-label', `信頼 ${st.steps.done}/${st.steps.total}`);
-        if (st.stun !== undefined) {
+        if (st.hp !== undefined) {
+          rec.extra.innerHTML = `<span class="stun-k">体力</span><span class="stun-bar hp"><b style="width:${st.hp}%"></b></span>`;
+        } else if (st.stun !== undefined) {
           rec.extra.innerHTML = `<span class="stun-k">気絶</span><span class="stun-bar"><b style="width:${st.stun}%"></b></span>`;
         } else if (st.extra) {
           rec.extra.textContent = st.extra;

@@ -1,13 +1,14 @@
 // ゲーム全体の組み立てと、毎フレームの進行
 import * as THREE from 'three';
 import { Input } from './input.js';
-import { createWorld } from './world.js';
+import { createWorld, WORLD } from './world.js';
 import { Player } from './player.js';
 import { CameraRig } from './camera.js';
-import { Pickups, ITEMS, RECIPES } from './items.js';
+import { Pickups, ITEMS, ITEM_ORDER, RECIPES } from './items.js';
 import { Tools, TOOLS, TOOL_ORDER, PUNCH } from './tools.js';
 import { Harvest } from './harvest.js';
-import { Builder, PIECE_ORDER } from './build.js';
+import { Builder, PIECES, PIECE_ORDER } from './build.js';
+import { readSave, writeSave, clearSave } from './save.js';
 import { Inventory } from './inventory.js';
 import { Bugs } from './bugs/index.js';
 import { getTamingMethod } from './taming/index.js';
@@ -64,9 +65,94 @@ function boot() {
     hintedAngry: false,
     hintedCling: false,
     hintedFelled: false,
+    hintedAggro: false,
+    hintedFled: false,
     shownEquipped: null,
+    saveTimer: 0, // 次の自動保存までの時間
+    noSave: false, // 記録を消した直後など、保存してはいけないとき
+    loaded: false, // 前回の記録から始めたか
   };
-  const ctx = { player, world, inventory, bugs, time: 0 };
+  const ctx = { player, world, inventory, bugs, pickups, time: 0 };
+
+  // ---- 記録の保存と読みこみ（持ち物・仲間・建てた物・小人の場所）----
+  function collectSave() {
+    const at = player.mount ? player.mount.pos : player.pos;
+    const round = (n) => Math.round(n * 100) / 100;
+    return {
+      v: 1,
+      player: { x: round(at.x), z: round(at.z), hp: Math.round(player.hp) },
+      items: Object.fromEntries(ITEM_ORDER.map((id) => [id, inventory.count(id)])),
+      bugs: bugs.list.map((b) => ({ id: b.typeId, tamed: b.tamed, trust: b.tamed ? 1 : round(b.trust), x: round(b.pos.x), z: round(b.pos.z), order: b.order })),
+      built: builder.placed.map((it) => ({ id: it.id, x: round(it.x), z: round(it.z), yaw: round(it.yaw) })),
+      flags: { everRode: state.everRode, everFlew: state.everFlew },
+    };
+  }
+  function save() {
+    if (!state.started || state.noSave) return false;
+    state.saveTimer = 20;
+    return writeSave(collectSave());
+  }
+  /** 記録を元にもどす。記録がこわれていても止まらないよう、値は1つずつ確かめながら使う */
+  function applySave(data) {
+    if (!data || data.v !== 1) return false;
+    const inMap = (x, z) => Number.isFinite(x) && Number.isFinite(z) && Math.hypot(x, z) < WORLD.radius;
+    try {
+      for (const id of ITEM_ORDER) {
+        const n = Math.min(999, Math.floor(Number(data.items && data.items[id]) || 0));
+        if (n > 0) inventory.add(id, n);
+      }
+      (Array.isArray(data.bugs) ? data.bugs : []).forEach((rec, i) => {
+        const b = bugs.list[i];
+        if (!b || !rec || rec.id !== b.typeId || b.def.hostile) return;
+        if (rec.tamed === true) {
+          b.tamed = true;
+          b.trust = 1;
+          b.order = rec.order === 'stay' ? 'stay' : 'follow';
+          if (inMap(rec.x, rec.z)) {
+            b.pos.x = b.home.x = rec.x;
+            b.pos.z = b.home.z = rec.z;
+            b.pos.y = world.heightAt(rec.x, rec.z);
+            b.model.group.position.copy(b.pos);
+          }
+        } else if (Number.isFinite(rec.trust)) {
+          b.trust = Math.min(0.95, Math.max(0, rec.trust));
+        }
+      });
+      for (const r of Array.isArray(data.built) ? data.built : []) {
+        if (r && PIECES[r.id] && inMap(r.x, r.z)) builder.add(r.id, r.x, r.z, Number.isFinite(r.yaw) ? r.yaw : 0);
+      }
+      if (data.player && inMap(data.player.x, data.player.z)) {
+        player.pos.set(data.player.x, 0, data.player.z);
+        world.resolve(player.pos, 0.3);
+        player.pos.y = world.heightAt(player.pos.x, player.pos.z);
+        if (Number.isFinite(data.player.hp)) player.hp = Math.min(player.maxHp, Math.max(10, data.player.hp));
+      }
+      state.everRode = !!(data.flags && data.flags.everRode);
+      state.everFlew = !!(data.flags && data.flags.everFlew);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  state.loaded = applySave(readSave());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') save();
+  });
+  window.addEventListener('pagehide', save);
+
+  // 記録を消して最初から：まちがえて押しても消えないよう、2回押して実行する
+  let resetArmed = 0;
+  hud.el.resetBtn.addEventListener('click', () => {
+    if (performance.now() - resetArmed < 5000) {
+      state.noSave = true;
+      clearSave();
+      location.reload();
+      return;
+    }
+    resetArmed = performance.now();
+    hud.el.resetBtn.textContent = 'もう一度押すと、記録を消して最初からになります';
+    setTimeout(() => (hud.el.resetBtn.textContent = '記録を消して、最初からやり直す'), 5000);
+  });
 
   inventory.onChange((id) => hud.renderItems(inventory, id, tools.equipped));
   hud.renderBuild(builder, inventory);
@@ -132,6 +218,7 @@ function boot() {
     hud.hideOverlay();
   }
   function pause() {
+    save();
     state.running = false;
     input.keys.clear();
     hud.showOverlay('pause');
@@ -157,7 +244,7 @@ function boot() {
   input.onUnlock = () => {
     if (state.running) pause();
   };
-  hud.showOverlay('start');
+  hud.showOverlay('start', state.loaded ? '前回のつづきから始まります（持ち物・仲間・建てた物）' : '');
 
   // ---- 進行のヒント ----
   function guideText(nearWild) {
@@ -188,7 +275,7 @@ function boot() {
       return `大きな木の根元にいる${name}を、道具で気絶させよう（Qキーか左クリック）`;
     }
     if (tough.some((b) => b.tamed) && !state.everFlew) return 'カブトムシに乗って、Spaceキーを押しつづけると空を飛べる';
-    return '自由に探検しよう。Bキーで拠点を建てられる。木やキノコは殴ると素材が取れる';
+    return '自由に探検しよう。Bキーで建築、Cキーで道具作り。アリとカマキリには気をつけて';
   }
 
   // ---- 虫の名札と目印を、画面上の位置に合わせる ----
@@ -222,8 +309,10 @@ function boot() {
         if (onScreen && dPlayer < FULL_LABEL_RANGE) view.mode = 'full';
         else if (state.markers) view.mode = 'pin';
         else if (onScreen && dPlayer < 40) view.mode = 'full';
+      } else if (b.dead) {
+        // 倒された敵には何も出さない
       } else {
-        const noticed = b.trust > 0 || b.stun > 0 || b.isAsleep;
+        const noticed = b.trust > 0 || b.stun > 0 || b.isAsleep || b.trapTimer > 0 || !!b.def.hostile;
         if (onScreen && dPlayer < (noticed ? 26 : 9)) view.mode = 'full';
         else if (state.markers && onScreen && dPlayer < WILD_PIN_RANGE) view.mode = 'pin';
       }
@@ -320,6 +409,15 @@ function boot() {
     } else {
       for (const id of TOOL_ORDER) if (input.wasPressed(TOOLS[id].key)) tools.select(id, inventory);
     }
+    // Xキー：木の実を食べて、体力を回復する
+    if (!builder.active && input.wasPressed('KeyX')) {
+      if (player.hp >= player.maxHp) hud.toast('体力は満タン');
+      else if (inventory.remove('berry', 1)) {
+        player.heal(30);
+        sfx.play('eat');
+        hud.toast('木の実を食べた（体力が回復）', 'good');
+      } else hud.toast('木の実を持っていない');
+    }
     if (builder.active) {
       if (input.wasPressed('KeyZ')) builder.rotate(1);
       if (input.wasPressed('KeyX')) builder.rotate(-1);
@@ -335,11 +433,31 @@ function boot() {
     harvest.update(dt);
     builder.update(ctx, rig.yaw);
 
+    // 小人がダメージを受けた・たおれた
+    for (const ev of player.events) {
+      if (ev === 'hurt') {
+        hud.flashHurt();
+        sfx.play('ram');
+      } else if (ev === 'down') {
+        // たおれたら、寝床（なければ最初の場所）で目をさます。持ち物や仲間はそのまま
+        const bed = [...builder.placed].reverse().find((it) => it.id === 'bed');
+        player.reviveAt(bed ? bed.x + 1.3 : 0, bed ? bed.z : 0);
+        for (const b of bugs.list) if (b.def.hostile && b.state === 'chase') b.state = 'return';
+        rig.focus.copy(player.pos);
+        sfx.play('ko');
+        hud.toast(bed ? 'たおれてしまった… 寝床で目をさました' : 'たおれてしまった… 最初の場所で目をさました（寝床を建てると、そこで目をさます）');
+      }
+    }
+    player.events.length = 0;
+    hud.setHp(player.hp, player.maxHp);
+
     for (const ev of builder.events) {
       if (ev.type === 'placed') {
         sfx.play('craft');
         hud.toast(`${ev.item.def.name}を置いた`, 'good');
+        save();
       } else if (ev.type === 'removed') {
+        save();
         sfx.play('off');
         hud.removeFlag(ev.item);
         hud.toast(`${ev.item.def.name}をこわした（材料がもどった）`);
@@ -370,6 +488,11 @@ function boot() {
         sfx.play(ev.type);
       } else if (ev.type === 'horn') {
         sfx.play('swing');
+      } else if (ev.type === 'placed') {
+        sfx.play('order');
+        hud.toast(`${ITEMS[ev.id].name}をしかけた。はなれて待とう（Eキーで拾い直せる）`);
+      } else if (ev.type === 'blocked') {
+        hud.toast('ここには、しかけられない');
       }
     }
     tools.events.length = 0;
@@ -392,6 +515,29 @@ function boot() {
           sfx.play('tame');
           hud.toast(`${b.def.name}が仲間になった！`, 'good');
           hud.heart(b.screenX || 0, (b.screenY || 0) - 20);
+          save();
+        } else if (ev === 'aggro') {
+          if (!state.hintedAggro) {
+            state.hintedAggro = true;
+            hud.toast(`${b.def.name}に見つかった！ 道具や虫の攻撃で倒すか、走って逃げよう`);
+          }
+        } else if (ev === 'defeated') {
+          sfx.play('ko');
+          hud.toast(`${b.def.name}を倒した`, 'good');
+          const drop = b.def.hostile.drop;
+          if (drop && world.isFree(b.pos.x, b.pos.z, 0.3)) pickups.drop(drop, b.pos.x, b.pos.z);
+        } else if (ev === 'trapped') {
+          sfx.play('tame');
+          hud.toast(`${b.def.name}が罠にかかった！ 近づいて${ITEMS[b.def.taming.food].name}をあげよう`, 'good');
+        } else if (ev === 'escaped') {
+          hud.toast(`${b.def.name}が罠をこわして逃げた`);
+        } else if (ev === 'fled') {
+          if (!state.hintedFled) {
+            state.hintedFled = true;
+            hud.toast(b.def.taming.method === 'trap' ? `${b.def.name}は、近づくと逃げてしまう。草の罠（Cキーで作る）を使おう` : `${b.def.name}が逃げた。走らずに近づいて、じっと待とう`);
+          }
+        } else if (ev === 'leap') {
+          sfx.play('throw');
         } else if (ev === 'angry') {
           if (!state.hintedAngry) {
             state.hintedAngry = true;
@@ -444,7 +590,7 @@ function boot() {
 
     // 近くの仲間と、近くの野生の虫は、別々に探す（両方がそばにいても、どちらにも操作できるように）
     const nearFriend = bugs.nearest(player.pos, BUG_REACH, (b) => b.tamed && b !== player.mount);
-    const nearStranger = bugs.nearest(player.pos, BUG_REACH, (b) => !b.tamed && Math.abs(b.pos.y - player.pos.y) < 4); // 高く飛んでいるときは、真下の虫は対象にしない
+    const nearStranger = bugs.nearest(player.pos, BUG_REACH + 3.2, (b) => !b.tamed && !b.def.hostile && Math.abs(b.pos.y - player.pos.y) < 4 && (b.def.taming.method === 'patience' || Math.hypot(b.pos.x - player.pos.x, b.pos.z - player.pos.z) - b.def.radius < BUG_REACH)); // 高く飛んでいるときは、真下の虫は対象にしない
     let nearWild = null;
     if (player.isMounted) {
       const mount = player.mount;
@@ -521,8 +667,13 @@ function boot() {
       if (node) prompts.push({ keyLabel: 'Q', text: held ? `${node.name}を${ITEMS[held].name}でたたく` : `${node.name}を殴る` });
       else if (held) prompts.push({ keyLabel: 'Q', text: `${ITEMS[held].name}を${TOOLS[held].verb}` });
     }
+    if (!builder.active && player.hp < player.maxHp * 0.7 && inventory.count('berry') > 0) prompts.push({ keyLabel: 'X', text: '木の実を食べる（体力を回復）' });
     hud.setPrompts(prompts);
     hud.setGuide(guideText(nearWild));
+
+    // 自動保存
+    state.saveTimer -= dt;
+    if (state.saveTimer <= 0) save();
 
     // カメラは、乗っているときは虫を中心に映す
     const mount = player.mount;
@@ -562,7 +713,7 @@ function boot() {
   requestAnimationFrame(frame);
 
   // 動作確認用（開発時にブラウザのコンソールや自動テストから中を見るための窓口）
-  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, applyQuality, run, step, renderer, scene, camera };
+  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, applyQuality, run, step, renderer, scene, camera, save, collectSave };
 }
 
 boot();

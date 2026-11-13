@@ -66,7 +66,7 @@ kbd {
 
 /* ---- 虫の名札（標本ラベル風）---- */
 #labels { position: absolute; inset: 0; overflow: hidden; }
-#guide, #help, #toasts, #bottom, .panel, #build { z-index: 2; } /* 名札より手前に出す */
+#guide, #help, #toasts, #bottom, .panel, #build, #vitals { z-index: 2; } /* 名札より手前に出す */
 .tag {
   position: absolute; left: 0; top: 0; display: grid; justify-items: center; gap: 1px;
   padding: 4px 9px 5px; background: var(--paper-soft); border: 1px solid var(--ink); border-radius: 1px; box-shadow: var(--shadow);
@@ -138,6 +138,28 @@ kbd {
 .craft-needs .short { color: var(--berry); }
 .fine { margin: 8px 0 0; font-size: 12px; color: var(--ink-soft); }
 
+/* ---- 体力 ---- */
+#vitals {
+  position: absolute; right: var(--gr); top: var(--gt); display: flex; align-items: center; gap: 7px;
+  padding: 5px 10px; background: var(--paper-soft); border: 1px solid var(--ink); border-radius: 2px; box-shadow: var(--shadow);
+  font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.vit-k { color: var(--ink-soft); letter-spacing: 0.08em; }
+.vit-bar { width: 96px; height: 9px; background: var(--paper); border: 1.5px solid var(--ink); }
+.vit-bar b { display: block; height: 100%; width: 100%; background: var(--leaf); transition: width 0.2s; }
+#vitals.low .vit-bar b { background: var(--berry); }
+#vitals.low #hp-num { color: var(--berry); }
+#hp-num { min-width: 2.2em; text-align: right; }
+#hurt { position: absolute; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 90px 30px rgba(184, 50, 58, 0.75); }
+#hurt.on { animation: hurt-flash 0.5s ease-out; }
+@keyframes hurt-flash { 0% { opacity: 1; } 100% { opacity: 0; } }
+.tag.hostile { border-color: var(--berry); }
+.tag.hostile .tag-name { color: var(--berry); }
+.stun-bar.hp b { background: var(--berry); }
+.tag.pin.hostile { border: 1.5px solid var(--berry); opacity: 0.95; }
+button.quiet { margin-top: 10px; padding: 3px 8px; background: none; border: none; border-bottom: 1px dashed var(--ink-soft); font: inherit; font-size: 12.5px; color: var(--ink-soft); cursor: pointer; }
+button.quiet:hover, button.quiet:focus-visible { color: var(--berry); border-bottom-color: var(--berry); }
+
 /* ---- 建てる物の一覧（画面の右側。景色のじゃまにならないよう、小さく出す）---- */
 #build {
   position: absolute; right: var(--gr); top: calc(var(--gt) + 56px); width: min(250px, calc(100% - var(--gl) - var(--gr)));
@@ -184,6 +206,8 @@ kbd {
 #overlay-note:empty { display: none; }
 
 @media (max-width: 760px) {
+  #vitals { top: calc(var(--gt) + 50px); }
+  #build { top: calc(var(--gt) + 90px); }
   #help { display: none; }
   #guide-text { font-size: 13.5px; }
   .slot { width: 40px; height: 40px; }

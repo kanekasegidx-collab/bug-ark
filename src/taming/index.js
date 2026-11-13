@@ -8,10 +8,24 @@
 // 虫ごとにどの方式を使うかは、src/bugs/bugTypes.js の taming.method で決まる。
 import { feed } from './feed.js';
 import { knockout } from './knockout.js';
+import { trap } from './trap.js';
+import { patience } from './patience.js';
+
+/** 敵など、仲間にできない虫のための「何もしない」方式 */
+const none = {
+  id: 'none',
+  getAction: () => null,
+  perform: () => false,
+  update() {},
+  onHit() {},
+};
 
 export const TAMING_METHODS = {
   feed,
   knockout,
+  trap,
+  patience,
+  none,
 };
 
 export function getTamingMethod(def) {

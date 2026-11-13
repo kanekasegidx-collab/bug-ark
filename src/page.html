@@ -21,16 +21,19 @@
         <dt><kbd>E</kbd> <kbd>F</kbd></dt><dd>拾う・餌をあげる</dd>
         <dt><kbd>R</kbd></dt><dd>虫に乗る／降りる</dd>
         <dt><kbd>T</kbd> <kbd>G</kbd></dt><dd>待機／追従・呼ぶ</dd>
-        <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></dt><dd>道具を手に持つ</dd>
+        <dt><kbd>1</kbd>〜<kbd>4</kbd></dt><dd>道具を手に持つ</dd>
         <dt><kbd>Q</kbd> クリック</dt><dd>殴る・道具や虫の攻撃</dd>
         <dt><kbd>C</kbd> <kbd>I</kbd></dt><dd>道具作り・持ち物</dd>
         <dt><kbd>B</kbd></dt><dd>建てる（柵・屋根など）</dd>
+        <dt><kbd>X</kbd></dt><dd>木の実を食べる（回復）</dd>
         <dt><kbd>M</kbd></dt><dd>虫の目印を出す／消す</dd>
         <dt><kbd>,</kbd><kbd>.</kbd></dt><dd>視点の感度</dd>
         <dt><kbd>H</kbd></dt><dd>この案内を消す</dd>
       </dl>
     </aside>
 
+    <div id="vitals" aria-label="体力"><span class="vit-k">体力</span><span class="vit-bar"><b id="hp-fill"></b></span><span id="hp-num">100</span></div>
+    <div id="hurt"></div>
     <div id="toasts" aria-live="polite"></div>
     <div id="labels"></div>
 
@@ -61,7 +64,7 @@
 
   <div id="overlay">
     <div class="card">
-      <p class="eyebrow">ためし版 3 ・ 仮題</p>
+      <p class="eyebrow">ためし版 4 ・ 仮題</p>
       <h1>虫ARK</h1>
       <p class="lead">小人になって、公園の草むらで虫と仲良くなろう。</p>
       <dl class="keys">
@@ -70,7 +73,7 @@
         <dt>マウス</dt><dd>視点を回す（ホイールで遠近）</dd>
         <dt><kbd>E</kbd> <kbd>F</kbd> <kbd>R</kbd></dt><dd>拾う・餌をあげる・虫に乗る</dd>
         <dt><kbd>T</kbd> <kbd>G</kbd></dt><dd>仲間に待機／追従を指示・全員を呼ぶ</dd>
-        <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> <kbd>Q</kbd></dt><dd>道具を持つ・使う（左クリックでも使える）</dd>
+        <dt><kbd>1</kbd>〜<kbd>4</kbd> <kbd>Q</kbd></dt><dd>道具を持つ・使う（左クリックでも使える）</dd>
         <dt><kbd>C</kbd> <kbd>I</kbd> <kbd>B</kbd></dt><dd>道具を作る・持ち物を見る・建てる</dd>
       </dl>
       <div class="setting">
@@ -80,7 +83,8 @@
       </div>
       <button id="start-btn" type="button">はじめる</button>
       <p id="overlay-note" role="status"></p>
-      <p class="fine">キーボードとマウスで遊びます。<kbd>Esc</kbd> で一時停止。くわしい操作は、遊んでいる間も左上に出ています。</p>
+      <button id="reset-btn" type="button" class="quiet">記録を消して、最初からやり直す</button>
+      <p class="fine">キーボードとマウスで遊びます。持ち物・仲間・建てた物は、このブラウザに自動で保存されます。<kbd>Esc</kbd> で一時停止。くわしい操作は、遊んでいる間も左上に出ています。</p>
     </div>
   </div>
 </div>

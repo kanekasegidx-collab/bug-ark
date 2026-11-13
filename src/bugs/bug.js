@@ -42,6 +42,19 @@ export class Bug {
     this.rollAngle = 0;
     this.attackT = 0; // 攻撃の動きの残り（1→0）
     this.pushT = 0; // 幹を押しつづけている時間（地面から幹につかまるときに使う）
+
+    // 罠方式・根気方式で使う情報
+    this.trapTimer = 0; // 罠にかかっている残り時間
+    this.trapItem = null; // かかっている罠
+    this.lure = null; // さそわれて向かっている罠
+    this.calming = false; // 小人がじっと待っていて、警戒をといている途中か
+    this.fleeFrom = { x: 0, z: 0 };
+
+    // 敵だけが使う情報
+    this.hp = this.def.hostile ? this.def.hostile.hp : 0; // 体力
+    this.dead = false; // 倒されて、いなくなっているか
+    this.respawnT = 0; // また出てくるまでの残り時間
+    this.biteCooldown = 0;
     // 木の幹につかまっているときの情報（a＝幹のまわりの位置、y＝高さ、phi＝頭の向き）。つかまっていなければ null
     this.cling = null;
     this.clingN = new THREE.Vector3(); // 幹から外へ向かう向き
@@ -109,6 +122,87 @@ export class Bug {
     this.state = 'charge';
     this.timer = 2.8;
     this.events.push('angry');
+  }
+
+  /** (fromX, fromZ) から遠ざかるように、すばやく逃げる（逃げる虫だけ） */
+  flee(fromX, fromZ) {
+    if (!this.def.flees || this.tamed) return;
+    if (this.state !== 'flee') this.events.push('fled');
+    this.state = 'flee';
+    this.timer = this.def.flees.seconds;
+    this.fleeFrom.x = fromX;
+    this.fleeFrom.z = fromZ;
+    this.lure = null;
+  }
+
+  /** 敵がダメージを受ける。sleep を渡すと、その秒数だけ動けなくなる */
+  takeDamage(amount, fromX, fromZ, sleep = 0) {
+    if (!this.def.hostile || this.dead) return;
+    this.hp -= amount;
+    if (sleep > 0) this.sleepTimer = Math.max(this.sleepTimer, sleep);
+    // 攻撃された向きに、少しのけぞる
+    const dx = this.pos.x - fromX;
+    const dz = this.pos.z - fromZ;
+    const d = Math.hypot(dx, dz) || 1;
+    this.pos.x += (dx / d) * 0.9;
+    this.pos.z += (dz / d) * 0.9;
+    this.world.resolve(this.pos, this.def.radius * 0.85);
+    this.state = 'chase'; // 攻撃されたら、かならず向かってくる
+    this.biteCooldown = Math.max(this.biteCooldown, 0.5);
+    if (this.hp <= 0) {
+      this.dead = true;
+      this.respawnT = this.def.hostile.respawn;
+      this.model.group.visible = false;
+      this.events.push('defeated');
+    } else {
+      this.events.push('hurt');
+    }
+  }
+
+  /** 敵の動き：小人を見つけると追いかけて、かみつく。遠くまで追うと、あきらめて帰る */
+  updateHostile(dt, ctx) {
+    const h = this.def.hostile;
+    const pl = ctx.player;
+    if (this.sleepTimer > 0) {
+      this.sleepTimer -= dt; // 眠りの煙で動けない
+      return;
+    }
+    this.biteCooldown = Math.max(0, this.biteCooldown - dt);
+    const dx = pl.pos.x - this.pos.x;
+    const dz = pl.pos.z - this.pos.z;
+    const d = Math.hypot(dx, dz);
+    const reachable = !pl.dead && Math.abs(pl.pos.y - this.pos.y) < 3.2;
+    const fromHome = Math.hypot(this.pos.x - this.home.x, this.pos.z - this.home.z);
+    if (this.state !== 'chase' && this.state !== 'return' && reachable && d < h.aggro) {
+      this.state = 'chase';
+      this.events.push('aggro');
+    }
+    if (this.state === 'chase') {
+      if (!reachable || d > h.aggro * 1.8 || fromHome > h.leash) {
+        this.state = 'return';
+        return;
+      }
+      const reach = this.def.radius + (pl.isMounted ? pl.mount.def.radius : 0.3) + 0.55;
+      if (d > reach - 0.25) this.moveToward(pl.pos.x, pl.pos.z, h.speed, dt);
+      else this.yaw = angleDamp(this.yaw, Math.atan2(dx, dz), 8, dt);
+      if (d < reach && this.biteCooldown <= 0) {
+        this.biteCooldown = h.cooldown;
+        this.attackT = 1;
+        pl.hurt(h.damage, d > 1e-3 ? dx / d : 0, d > 1e-3 ? dz / d : 0);
+        this.events.push('bite');
+      }
+      return;
+    }
+    if (this.state === 'return') {
+      // すみかに帰る（帰るとちゅうは、小人を追わない）
+      this.moveToward(this.home.x, this.home.z, h.speed * 0.7, dt);
+      if (fromHome < 3) {
+        this.state = 'idle';
+        this.timer = 1;
+      }
+      return;
+    }
+    this.wander(dt);
   }
 
   setOrder(order) {
@@ -245,7 +339,11 @@ export class Bug {
   }
 
   updateWild(dt, ctx) {
-    if (this.isAsleep) return; // 気絶している間は動かない
+    if (this.def.hostile) {
+      this.updateHostile(dt, ctx);
+      return;
+    }
+    if (this.isAsleep || this.trapTimer > 0) return; // 気絶している間・罠にかかっている間は動かない
     const pl = ctx.player;
     const dx = pl.pos.x - this.pos.x;
     const dz = pl.pos.z - this.pos.z;
@@ -276,6 +374,30 @@ export class Bug {
       }
       return;
     }
+    // 逃げている途中
+    if (this.state === 'flee') {
+      this.timer -= dt;
+      const ax = this.pos.x - this.fleeFrom.x;
+      const az = this.pos.z - this.fleeFrom.z;
+      const ad = Math.hypot(ax, az) || 1;
+      this.moveToward(this.pos.x + (ax / ad) * 10, this.pos.z + (az / ad) * 10, this.def.flees.speed, dt);
+      if (this.timer <= 0) {
+        this.state = 'idle';
+        this.timer = 1.5;
+        this.home.x = this.pos.x; // 逃げた先を、新しいすみかにする
+        this.home.z = this.pos.z;
+      }
+      return;
+    }
+    // すばやい虫・こわがりな虫は、小人が近づくと逃げる
+    const f = this.def.flees;
+    if (f && !this.isEating && !this.pendingTame) {
+      const scared = f.runSpeed ? (d < f.range && pl.hSpeed > f.runSpeed) || (d < f.closeRange && pl.hSpeed > 1) : d < f.range;
+      if (scared) {
+        this.flee(pl.pos.x, pl.pos.z);
+        return;
+      }
+    }
     // 走って近づかれたり、近くに飛び降りられたりすると、おどろいて丸くなる
     if (this.def.curlsWhenScared && !this.isEating && d < 4.6 && (pl.hSpeed > 6.8 || (pl.landed && d < 3.6))) {
       this.startle();
@@ -293,7 +415,12 @@ export class Bug {
       return;
     }
 
-    // ふだんは、すみかの近くをうろうろする
+    if (this.lure || this.calming) return; // 罠に向かっている・小人のそばで落ち着いている
+    this.wander(dt);
+  }
+
+  /** ふだんの動き：すみかの近くをうろうろする */
+  wander(dt) {
     if (this.state === 'idle') {
       this.timer -= dt;
       if (this.timer <= 0) {
@@ -349,6 +476,21 @@ export class Bug {
   }
 
   update(dt, ctx) {
+    if (this.dead) {
+      // 倒された敵は、しばらくすると、すみかにまた出てくる
+      this.respawnT -= dt;
+      if (this.respawnT <= 0) {
+        this.dead = false;
+        this.hp = this.def.hostile.hp;
+        this.pos.x = this.home.x;
+        this.pos.z = this.home.z;
+        this.state = 'idle';
+        this.timer = 2;
+        this.sleepTimer = 0;
+        this.model.group.visible = true;
+      }
+      return;
+    }
     if (!this.mounted) {
       this.moving = false;
       this.speedNow = 0;
@@ -357,8 +499,14 @@ export class Bug {
         this.updateWild(dt, ctx);
         getTamingMethod(this.def).update(this, dt, ctx);
       }
-      // 乗っていないときに浮いていたら、ゆっくり地面に降りる
-      if (this.alt > 0) {
+      if (this.def.flutters) {
+        // ひらひら飛ぶ虫：移動するときは浮かび、休むときは地面にとまる
+        const fl = this.def.flutters;
+        const want = this.tamed ? (this.order === 'stay' ? 0 : fl.follow) : this.moving ? fl.alt : 0;
+        this.alt = damp(this.alt, want, 2.5, dt);
+        if (this.alt < 0.02) this.alt = 0;
+      } else if (this.alt > 0) {
+        // 乗っていないときに浮いていたら、ゆっくり地面に降りる
         this.altVel = damp(this.altVel, -5, 3, dt);
         this.alt = Math.max(0, this.alt + this.altVel * dt);
       }
@@ -372,6 +520,13 @@ export class Bug {
         this.stun = 0;
         this.sleepTimer = 0;
         this.order = 'follow';
+        this.trapTimer = 0;
+        this.calming = false;
+        this.lure = null;
+        if (this.trapItem) {
+          ctx.pickups.remove(this.trapItem); // かかっていた罠は、役目を終えて消える
+          this.trapItem = null;
+        }
         this.events.push('tamed');
       }
     }

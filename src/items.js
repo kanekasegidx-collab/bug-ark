@@ -48,14 +48,21 @@ export const ITEMS = {
     crafted: true,
     icon: svg('<path d="M5 14c0-4 3-7 7-7s7 3 7 7-3 6-7 6-7-2-7-6z" fill="#5fae4a"/><path d="M9 7l3-4 3 4z" fill="#3f8a3f"/><circle cx="9.5" cy="13" r="1.3" fill="#c9a6e6"/><circle cx="14" cy="15.5" r="1.3" fill="#c9a6e6"/><circle cx="14.5" cy="11" r="1" fill="#c9a6e6"/>'),
   },
+  trap: {
+    name: '草の罠',
+    desc: '葉っぱを輪にした罠。地面にしかけて、はなれて待つと、バッタがかかる。',
+    crafted: true,
+    icon: svg('<ellipse cx="12" cy="14" rx="8" ry="5" fill="none" stroke="#3f8a3f" stroke-width="3"/><path d="M12 14V4" stroke="#6b4a2c" stroke-width="2.4" stroke-linecap="round"/><path d="M12 5c3-2 5-1 6 1-2 1-4 1-6-1z" fill="#5fae4a"/>'),
+  },
 };
 
-export const ITEM_ORDER = ['twig', 'pebble', 'leaf', 'mushroom', 'berry', 'stick', 'sporeBag'];
+export const ITEM_ORDER = ['twig', 'pebble', 'leaf', 'mushroom', 'berry', 'stick', 'sporeBag', 'trap'];
 
 /** クラフトのレシピ。新しい道具を足すときは、ここに1つ追加する。 */
 export const RECIPES = [
   { id: 'stick', needs: { twig: 2 } },
   { id: 'sporeBag', needs: { mushroom: 2, leaf: 1 } },
+  { id: 'trap', needs: { leaf: 2, twig: 1 } },
 ];
 
 const itemMat = lowPolyMaterial({ side: THREE.DoubleSide });
@@ -91,6 +98,15 @@ export function itemGeometry(id) {
     const wrap = new THREE.CylinderGeometry(0.075, 0.075, 0.2, 5);
     wrap.translate(0, -0.3, 0);
     geo = mergeTinted([tint(shaft, 0x6b4a2c, 0x8a6a48), tint(wrap, 0xc9b48a)]);
+  } else if (id === 'trap') {
+    const ring = new THREE.TorusGeometry(0.62, 0.09, 4, 9);
+    ring.rotateX(Math.PI / 2);
+    ring.translate(0, -0.28, 0);
+    const peg = new THREE.CylinderGeometry(0.04, 0.05, 0.7, 5);
+    peg.translate(0, 0.05, 0);
+    const bait = new THREE.ConeGeometry(0.16, 0.3, 4);
+    bait.translate(0, 0.5, 0);
+    geo = mergeTinted([tint(ring, 0x3f8a3f, 0x74b84a), tint(peg, 0x6b4a2c), tint(bait, 0x7fc45c)]);
   } else if (id === 'sporeBag') {
     const bag = new THREE.IcosahedronGeometry(0.2, 1);
     bag.scale(1, 0.9, 1);
@@ -177,7 +193,7 @@ export class Pickups {
     let best = null;
     let bestD = range;
     for (const it of this.list) {
-      if (it.taken) continue;
+      if (it.taken || it.locked) continue; // locked＝虫がかかっている罠（拾えない）
       const d = Math.hypot(it.x - pos.x, it.z - pos.z);
       if (d < bestD && Math.abs(it.y - pos.y) < 2.5) {
         bestD = d;
@@ -185,6 +201,14 @@ export class Pickups {
       }
     }
     return best;
+  }
+
+  /** 落ちている物を、拾わずに取りのぞく（こわれた罠など） */
+  remove(it) {
+    const i = this.list.indexOf(it);
+    if (i < 0) return;
+    this.scene.remove(it.group);
+    this.list.splice(i, 1);
   }
 
   collect(it, time) {

@@ -60,7 +60,7 @@ export const PIECES = {
   },
   bed: {
     name: '葉っぱの寝床',
-    desc: 'やわらかい葉っぱを重ねた寝床。',
+    desc: 'やわらかい寝床。たおれたとき、ここで目をさます。',
     needs: { leaf: 3 },
     colliders: [],
     make() {
@@ -163,7 +163,7 @@ export class Builder {
       if (!this.world.isFree(p.x, p.z, r + 0.1) || this.world.inPuddle(p.x, p.z, 0.5)) return false;
       if (Math.hypot(p.x - ctx.player.pos.x, p.z - ctx.player.pos.z) < r + 0.5) return false;
       for (const b of ctx.bugs.list) {
-        if (Math.hypot(p.x - b.pos.x, p.z - b.pos.z) < r + b.def.radius) return false;
+        if (!b.dead && Math.hypot(p.x - b.pos.x, p.z - b.pos.z) < r + b.def.radius) return false;
       }
     }
     return true;
@@ -199,21 +199,27 @@ export class Builder {
       return null;
     }
     const id = this.pieceId;
+    for (const [item, n] of Object.entries(PIECES[id].needs)) ctx.inventory.remove(item, n);
+    const item = this.add(id, this.spot.x, this.spot.z, this.spot.yaw);
+    this.events.push({ type: 'placed', item });
+    return item;
+  }
+
+  /** 材料を使わずに、指定の場所へ置く（保存した記録を元にもどすときにも使う） */
+  add(id, x, z, yaw) {
     const def = PIECES[id];
-    for (const [item, n] of Object.entries(def.needs)) ctx.inventory.remove(item, n);
-    const spot = { ...this.spot };
+    const spot = { x, z, yaw };
     const mesh = new THREE.Mesh(this.geometry(id), solidMat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    const y = this.world.heightAt(spot.x, spot.z);
-    mesh.position.set(spot.x, y, spot.z);
-    mesh.rotation.set(0, spot.yaw, 0);
+    const y = this.world.heightAt(x, z);
+    mesh.position.set(x, y, z);
+    mesh.rotation.set(0, yaw, 0);
     this.scene.add(mesh);
     const colliders = def.colliders.map(([lx, lz, r]) => ({ ...this.toWorld(lx, lz, spot), r }));
     this.world.colliders.push(...colliders);
-    const item = { id, def, mesh, colliders, x: spot.x, y, z: spot.z };
+    const item = { id, def, mesh, colliders, x, y, z, yaw };
     this.placed.push(item);
-    this.events.push({ type: 'placed', item });
     return item;
   }
 

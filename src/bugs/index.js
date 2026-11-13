@@ -1,6 +1,8 @@
 // マップにいる虫の全体管理（出現・更新・近くの虫を探す）
 import { mulberry32 } from '../util.js';
-import { BUG_TYPES } from './bugTypes.js';
+import * as THREE from 'three';
+import { tint, mergeTinted, lowPolyMaterial } from '../util.js';
+import { BUG_TYPES, LAIRS } from './bugTypes.js';
 import { Bug } from './bug.js';
 
 export class Bugs {
@@ -13,6 +15,17 @@ export class Bugs {
         this.list.push(new Bug(scene, world, typeId, spot.x, spot.z, rng));
       }
     }
+    // アリの巣（土の山）。ここからアリが出てくる
+    const nest = LAIRS.ant;
+    const mound = new THREE.ConeGeometry(3.4, 1.5, 9);
+    mound.translate(0, 0.6, 0);
+    const hole = new THREE.CylinderGeometry(0.75, 0.75, 0.3, 7);
+    hole.translate(0, 1.28, 0);
+    const m = new THREE.Mesh(mergeTinted([tint(mound, 0x8a6f4a, 0xb89a6a), tint(hole, 0x2a2018)]), lowPolyMaterial());
+    m.position.set(nest.x, world.heightAt(nest.x, nest.z), nest.z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    scene.add(m);
   }
 
   /** いちばん近い虫を返す。距離は「体の表面まで」で測る（大きな虫でも同じ感覚で近づける） */
@@ -20,7 +33,7 @@ export class Bugs {
     let best = null;
     let bestD = range;
     for (const b of this.list) {
-      if (filter && !filter(b)) continue;
+      if (b.dead || (filter && !filter(b))) continue;
       const d = Math.hypot(b.pos.x - pos.x, b.pos.z - pos.z) - b.def.radius;
       if (d < bestD) {
         bestD = d;
@@ -37,6 +50,7 @@ export class Bugs {
       for (let j = i + 1; j < this.list.length; j++) {
         const a = this.list[i];
         const b = this.list[j];
+        if (a.dead || b.dead) continue;
         const dx = b.pos.x - a.pos.x;
         const dz = b.pos.z - a.pos.z;
         const min = a.def.radius + b.def.radius;

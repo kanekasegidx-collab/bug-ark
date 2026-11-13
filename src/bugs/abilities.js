@@ -36,4 +36,39 @@ export const ABILITIES = {
       return { speed: a.speed, turn: 3.2, minR: bug.alt > a.clearAlt ? a.clearRadius : 0 };
     },
   },
+
+  /** バッタ：大ジャンプ。草むらも石もひとっとびで越える。 */
+  leap: {
+    keyLabel: 'Space',
+    text: '大ジャンプ',
+    control(bug, dt, input) {
+      const a = bug.def.ability;
+      if (bug.alt <= 0 && input.wasPressed('Space')) {
+        bug.altVel = a.power;
+        bug.alt = 0.01;
+        bug.events.push('leap');
+      }
+      if (bug.alt <= 0) return null;
+      bug.altVel -= a.gravity * dt;
+      bug.alt = Math.max(0, bug.alt + bug.altVel * dt);
+      if (bug.alt === 0) bug.altVel = 0;
+      return { speed: a.speed, turn: 2.6, minR: bug.alt > a.clearAlt ? a.clearRadius : 0 };
+    },
+  },
+
+  /** チョウ：ひらひら飛ぶ。キーをはなしても落ちず、その高さにとどまる。 */
+  hover: {
+    keyLabel: 'Space',
+    text: 'ひらひら飛ぶ（Spaceで上がる・Shiftで下がる。はなしても落ちない）',
+    control(bug, dt, input) {
+      const a = bug.def.ability;
+      const up = input.down('Space');
+      const down = !up && (input.down('ShiftLeft') || input.down('ShiftRight'));
+      bug.altVel = damp(bug.altVel, up ? a.climb : down ? -a.climb : 0, 4, dt);
+      bug.alt = clamp(bug.alt + bug.altVel * dt, 0, a.maxAlt);
+      if ((bug.alt <= 0 && bug.altVel < 0) || (bug.alt >= a.maxAlt && bug.altVel > 0)) bug.altVel = 0;
+      if (bug.alt <= 0.15) return null;
+      return { speed: a.speed, turn: 4, minR: bug.alt > a.clearAlt ? a.clearRadius : 0 };
+    },
+  },
 };

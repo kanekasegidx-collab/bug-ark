@@ -664,6 +664,183 @@ try {
     return !g.builder.active && rec && !rec.el.hidden;
   }), '離れても、旗の目印が画面に出る');
 
+  // ======== ここから、ためし版4で足した機能の確認 ========
+  const idx = (type, n = 0) => game(({ type, n }) => {
+    let k = 0;
+    return window.__bugArk.bugs.list.findIndex((b) => b.typeId === type && k++ === n);
+  }, { type, n });
+  const bugInfo = (i) => game((i) => {
+    const g = window.__bugArk;
+    const b = g.bugs.list[i];
+    return { tamed: b.tamed, alt: b.alt, trap: b.trapTimer, dead: b.dead, hp: b.hp, state: b.state, d: Math.hypot(b.pos.x - g.player.pos.x, b.pos.z - g.player.pos.z) };
+  }, i);
+
+  // 罠方式：バッタ
+  const gi = await idx('grasshopper');
+  await game(() => {
+    const inv = window.__bugArk.inventory;
+    inv.add('leaf', 6);
+    inv.add('twig', 2);
+    inv.add('stick', 1);
+  });
+  await tap('KeyC');
+  await tap('Digit3');
+  await tap('KeyC');
+  check(await game(() => window.__bugArk.inventory.count('trap') === 1), '材料から、草の罠を作れる');
+  await near(gi, 5);
+  await advance(30);
+  check((await bugInfo(gi)).d > 7 && await game(() => window.__bugArk.state.hintedFled), 'バッタは、近づくと逃げる');
+  await advance(60);
+  await near(gi, 10.5);
+  await advance(2);
+  await tap('Digit4');
+  await tap('KeyQ');
+  check(await game(() => window.__bugArk.pickups.list.some((it) => it.id === 'trap') && window.__bugArk.inventory.count('trap') === 0), '4キーで罠を持ち、Qでしかけられる');
+  await near(gi, 26);
+  await until((i) => window.__bugArk.bugs.list[i].trapTimer > 0, gi, 30);
+  check(true, 'はなれて待つと、バッタが罠にかかる');
+  await near(gi, 2.7);
+  await advance(3);
+  await lookAtBug(gi, 6, 0.5);
+  await advance(3);
+  await shot('21-trapped');
+  for (let i = 0; i < 3; i++) {
+    await tap('KeyF');
+    await advance(40);
+  }
+  await until((i) => window.__bugArk.bugs.list[i].tamed, gi, 6);
+  check(await game(() => !window.__bugArk.pickups.list.some((it) => it.id === 'trap')), '罠にかかっている間に葉っぱを3回あげると、仲間になる');
+  await near(gi, 2.7);
+  await advance(3);
+  await tap('KeyR');
+  await tap('Space');
+  await until((i) => window.__bugArk.bugs.list[i].alt > 6, gi, 4);
+  check(true, 'バッタに乗ってSpaceで、大ジャンプできる');
+  await until((i) => window.__bugArk.bugs.list[i].alt === 0, gi, 6);
+  await advance(5);
+  await tap('KeyR');
+  await game((i) => window.__bugArk.bugs.list[i].setOrder('stay'), gi);
+
+  // 根気方式：チョウ
+  const fi = await idx('butterfly');
+  await near(fi, 5.5);
+  await until((i) => window.__bugArk.bugs.list[i].trust > 0.3, fi, 8);
+  check(true, 'チョウの近くでじっとしていると、信頼がたまっていく');
+  await until((i) => window.__bugArk.bugs.list[i].tamed, fi, 14);
+  check(true, 'じっと待ちつづけると、チョウが仲間になる');
+  await near(fi, 2.4);
+  await advance(3);
+  await tap('KeyR');
+  check(await game(() => window.__bugArk.player.isMounted), 'チョウの背中に乗れる');
+  await page.keyboard.down('Space');
+  await until((i) => window.__bugArk.bugs.list[i].alt > 5, fi, 6);
+  await page.keyboard.up('Space');
+  await advance(60);
+  const hoverAlt = (await bugInfo(fi)).alt;
+  check(hoverAlt > 5, `チョウは、キーをはなしても落ちずに浮いている（高さ ${hoverAlt.toFixed(1)}）`);
+  await game(() => { window.__bugArk.rig.pitch = 0.2; });
+  await advance(5);
+  await shot('22-butterfly');
+  await page.keyboard.down('ShiftLeft');
+  await until((i) => window.__bugArk.bugs.list[i].alt < 0.1, fi, 10);
+  await page.keyboard.up('ShiftLeft');
+  await advance(10);
+  await tap('KeyR');
+  await game((i) => window.__bugArk.bugs.list[i].setOrder('stay'), fi);
+
+  // 敵：アリ
+  const ai = await idx('ant');
+  await game(() => { window.__bugArk.player.hp = 100; });
+  await near(ai, 5);
+  await until(() => window.__bugArk.player.hp < 100, null, 10);
+  check(true, 'アリに見つかると、かみつかれて体力がへる');
+  await lookAtBug(ai, 7, 0.4);
+  await advance(2);
+  await shot('23-ants');
+  await game(() => {
+    const g = window.__bugArk;
+    if (g.tools.equipped !== 'stick') g.tools.select('stick', g.inventory);
+  });
+  for (let n = 0; n < 16; n++) {
+    if (await game(() => window.__bugArk.bugs.list.some((b) => b.typeId === 'ant' && b.dead))) break;
+    await game(() => {
+      const g = window.__bugArk;
+      g.player.hp = 100;
+      // いちばん近いアリのほうを向く
+      let best = null;
+      let bestD = Infinity;
+      for (const b of g.bugs.list) {
+        if (b.typeId !== 'ant' || b.dead) continue;
+        const d = Math.hypot(b.pos.x - g.player.pos.x, b.pos.z - g.player.pos.z);
+        if (d < bestD) { bestD = d; best = b; }
+      }
+      if (best) g.rig.yaw = Math.atan2(-(best.pos.x - g.player.pos.x), -(best.pos.z - g.player.pos.z));
+    });
+    await tap('KeyQ');
+    await advance(18);
+  }
+  check(await game(() => window.__bugArk.bugs.list.some((b) => b.typeId === 'ant' && b.dead)), 'アリは、棒でたたくと倒せる');
+  await game(() => { const g = window.__bugArk; g.inventory.add('berry', 1); g.player.hp = 40; });
+  await tap('KeyX');
+  check(await game(() => window.__bugArk.player.hp > 60), 'Xキーで木の実を食べると、体力が回復する');
+  await game(() => { window.__bugArk.player.hp = 1; });
+  await until(() => {
+    const g = window.__bugArk;
+    const bed = [...g.builder.placed].reverse().find((it) => it.id === 'bed');
+    const hx = bed ? bed.x : 0;
+    const hz = bed ? bed.z : 0;
+    return g.player.hp === g.player.maxHp && Math.hypot(g.player.pos.x - hx, g.player.pos.z - hz) < 4;
+  }, null, 15);
+  check(true, 'たおれると、寝床（なければ最初の場所）で元気になって目をさます');
+
+  // カマキリ：ツノで戦える
+  const mi2 = await idx('mantis');
+  await near(bi, 3.2);
+  await advance(3);
+  await game((i) => window.__bugArk.bugs.list[i].setOrder('follow'), bi);
+  await tap('KeyR');
+  await placeMount(bi, mi2, 6);
+  await advance(3);
+  const mhp0 = (await bugInfo(mi2)).hp;
+  await tap('KeyQ');
+  await advance(6);
+  await shot('24-mantis');
+  check((await bugInfo(mi2)).hp < mhp0, `カブトムシのツノで、カマキリにダメージを与えられる（${mhp0} → ${(await bugInfo(mi2)).hp}）`);
+  await placeMount(bi, 0, 6);
+  await advance(40);
+  await tap('KeyR');
+
+  // 保存：開き直しても、仲間・持ち物・建てた物が残る
+  const snap = await game(() => {
+    const g = window.__bugArk;
+    g.save();
+    return { tamed: g.bugs.list.filter((b) => b.tamed).length, built: g.builder.placed.length, twig: g.inventory.count('twig'), leaf: g.inventory.count('leaf') };
+  });
+  check(snap.tamed >= 4 && snap.built >= 1, `保存される内容がある（仲間 ${snap.tamed}・建てた物 ${snap.built}）`);
+  await page.reload();
+  await page.waitForFunction(() => !!window.__bugArk, null, { timeout: 60000 });
+  await setRendering(false);
+  const back = await game(() => {
+    const g = window.__bugArk;
+    return { tamed: g.bugs.list.filter((b) => b.tamed).length, built: g.builder.placed.length, twig: g.inventory.count('twig'), leaf: g.inventory.count('leaf'), note: document.getElementById('overlay-note').textContent };
+  });
+  check(back.tamed === snap.tamed && back.built === snap.built && back.twig === snap.twig && back.leaf === snap.leaf, `ページを開き直しても、仲間・持ち物・建てた物が残っている（仲間 ${back.tamed}・建てた物 ${back.built}）`);
+  check(back.note.includes('つづき'), 'はじめる画面に「前回のつづきから」と出る');
+  await page.click('#start-btn');
+  await page.waitForFunction(() => window.__bugArk.state.running, null, { timeout: 30000 });
+  await advance(10);
+  check(true, 'つづきから遊べる');
+  await game(() => { window.__bugArk.input.releaseLock(); });
+  await page.waitForFunction(() => !window.__bugArk.state.running || window.__bugArk.input.dragMode, null, { timeout: 10000 });
+  await game(() => {
+    const g = window.__bugArk;
+    if (g.state.running) g.input.onUnlock();
+  });
+  await page.click('#reset-btn');
+  await page.click('#reset-btn');
+  await page.waitForFunction(() => !!window.__bugArk && window.__bugArk.bugs.list.every((b) => !b.tamed) && window.__bugArk.builder.placed.length === 0, null, { timeout: 60000 });
+  check(true, '「記録を消して、最初からやり直す」を2回押すと、最初にもどる');
+
   check(errors.length === 0, `エラーが出ていない${errors.length ? `：${errors.slice(0, 3).join(' / ')}` : ''}`);
 } catch (err) {
   failures.push(String(err));
