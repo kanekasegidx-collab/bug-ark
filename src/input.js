@@ -20,6 +20,15 @@ export class Input {
     this.onUnlock = null;
     this.sensitivity = 1; // 視点の感度（1が標準）
     this.avgMove = 6; // 最近のマウスの動きの平均（異常な値を見分けるために使う）
+
+    // ---- 画面タッチでの操作（タブレット・スマホ）----
+    this.isTouch = false; // 一度でも画面にさわったら true
+    this.onTouchMode = null; // タッチ操作に切りかわったときに呼ばれる
+    this.onStick = null; // 移動スティックの表示を更新するために呼ばれる
+    this.held = new Set(); // 画面のボタンで押しっぱなしにしているキー
+    this.stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 }; // 左側をさわって動かす、移動スティック
+    this.look = { id: null, x: 0, y: 0 }; // 右側をなぞって、視点を回す
+    this.setupTouch(canvas);
     this.loadSensitivity();
 
     window.addEventListener('keydown', (e) => {
@@ -31,6 +40,7 @@ export class Input {
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => {
       this.keys.clear();
+      this.held.clear();
       this.dragging = false;
     });
 
@@ -75,6 +85,79 @@ export class Input {
       this.wheel += Math.sign(e.deltaY);
     }, { passive: false });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  setupTouch(canvas) {
+    const STICK_RANGE = 58; // スティックを最大までたおす距離（画面上の長さ）
+    const LOOK_SCALE = 2.6; // 指でなぞった長さを、マウスの移動量に直す倍率
+    window.addEventListener('touchstart', () => {
+      if (this.isTouch) return;
+      this.isTouch = true;
+      if (this.onTouchMode) this.onTouchMode();
+    }, { passive: true, capture: true });
+
+    const start = (e) => {
+      e.preventDefault();
+      for (const t of e.changedTouches) {
+        if (t.clientX < window.innerWidth * 0.42 && this.stick.id === null) {
+          Object.assign(this.stick, { id: t.identifier, ox: t.clientX, oy: t.clientY, x: 0, y: 0 });
+          if (this.onStick) this.onStick(this.stick, true);
+        } else if (this.look.id === null) {
+          Object.assign(this.look, { id: t.identifier, x: t.clientX, y: t.clientY });
+        }
+      }
+    };
+    const move = (e) => {
+      e.preventDefault();
+      for (const t of e.changedTouches) {
+        if (t.identifier === this.stick.id) {
+          let x = (t.clientX - this.stick.ox) / STICK_RANGE;
+          let y = (t.clientY - this.stick.oy) / STICK_RANGE;
+          const len = Math.hypot(x, y);
+          if (len > 1) {
+            x /= len;
+            y /= len;
+          }
+          this.stick.x = x;
+          this.stick.y = y;
+          if (this.onStick) this.onStick(this.stick, true);
+        } else if (t.identifier === this.look.id) {
+          this.lookDX += (t.clientX - this.look.x) * LOOK_SCALE;
+          this.lookDY += (t.clientY - this.look.y) * LOOK_SCALE;
+          this.look.x = t.clientX;
+          this.look.y = t.clientY;
+        }
+      }
+    };
+    const end = (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === this.stick.id) {
+          Object.assign(this.stick, { id: null, x: 0, y: 0 });
+          if (this.onStick) this.onStick(this.stick, false);
+        } else if (t.identifier === this.look.id) {
+          this.look.id = null;
+        }
+      }
+    };
+    canvas.addEventListener('touchstart', start, { passive: false });
+    canvas.addEventListener('touchmove', move, { passive: false });
+    canvas.addEventListener('touchend', end);
+    canvas.addEventListener('touchcancel', end);
+  }
+
+  /** 画面のボタンから、キーを1回押したことにする */
+  press(code) {
+    this.pressed.add(code);
+  }
+
+  /** 画面のボタンから、キーを押しっぱなし／はなした、にする */
+  hold(code, on) {
+    if (on) {
+      if (!this.held.has(code)) this.pressed.add(code);
+      this.held.add(code);
+    } else {
+      this.held.delete(code);
+    }
   }
 
   loadSensitivity() {
@@ -143,7 +226,16 @@ export class Input {
   }
 
   down(code) {
-    return this.keys.has(code);
+    if (this.keys.has(code) || this.held.has(code)) return true;
+    // 移動スティックは、たおした向きを W・A・S・D に直して伝える
+    if (this.stick.id !== null) {
+      const T = 0.38;
+      if (code === 'KeyW') return this.stick.y < -T;
+      if (code === 'KeyS') return this.stick.y > T;
+      if (code === 'KeyA') return this.stick.x < -T;
+      if (code === 'KeyD') return this.stick.x > T;
+    }
+    return false;
   }
 
   wasPressed(code) {

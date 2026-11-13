@@ -55,6 +55,24 @@ export class Bug {
     this.dead = false; // 倒されて、いなくなっているか
     this.respawnT = 0; // また出てくるまでの残り時間
     this.biteCooldown = 0;
+    this.pounceT = 0; // とびかかっている残り時間
+    this.pounceCooldown = 0;
+    if (this.def.hostile && this.def.hostile.flies) this.alt = this.def.hostile.cruise; // 空を飛ぶ敵は、最初から浮いている
+
+    // 仲間になってから使う情報
+    this.dodge = rng() < 0.5 ? 1 : -1; // 障害物をよける向き
+    this.stuckT = 0;
+    this.foe = null; // いま戦っている敵
+    this.foeCooldown = 0;
+    this.shelled = false; // 殻にこもっているか
+
+    // 夜にだけ出る虫は、昼の間はかくれている
+    this.dayHidden = false;
+    if (this.def.nightOnly) {
+      this.dead = true;
+      this.dayHidden = true;
+      this.model.group.visible = false;
+    }
     // 木の幹につかまっているときの情報（a＝幹のまわりの位置、y＝高さ、phi＝頭の向き）。つかまっていなければ null
     this.cling = null;
     this.clingN = new THREE.Vector3(); // 幹から外へ向かう向き
@@ -168,24 +186,47 @@ export class Bug {
       return;
     }
     this.biteCooldown = Math.max(0, this.biteCooldown - dt);
+    this.pounceCooldown = Math.max(0, this.pounceCooldown - dt);
     const dx = pl.pos.x - this.pos.x;
     const dz = pl.pos.z - this.pos.z;
     const d = Math.hypot(dx, dz);
-    const reachable = !pl.dead && Math.abs(pl.pos.y - this.pos.y) < 3.2;
+    const dy = pl.pos.y - this.pos.y;
+    const flies = !!h.flies;
+    const dist = flies ? Math.hypot(d, dy) : d; // 空を飛ぶ敵は、高さもふくめた距離で考える
+    const reachable = !pl.dead && (flies || Math.abs(dy) < 3.2);
     const fromHome = Math.hypot(this.pos.x - this.home.x, this.pos.z - this.home.z);
-    if (this.state !== 'chase' && this.state !== 'return' && reachable && d < h.aggro) {
+    const hiding = !!h.hidesInRain && !!ctx.env && ctx.env.raining; // 雨の間は、巣に帰って出てこない
+    if (flies) {
+      // 追いかけるときは小人の高さへ、ふだんは決まった高さを飛ぶ
+      const ground = this.world.heightAt(this.pos.x, this.pos.z);
+      const wantAlt = this.state === 'chase' ? Math.max(0.3, pl.pos.y - ground + 0.3) : h.cruise;
+      this.alt = damp(this.alt, wantAlt, this.state === 'chase' ? 2.6 : 1.2, dt);
+    }
+    if (hiding && this.state !== 'return' && fromHome > 3) this.state = 'return';
+    if (this.state !== 'chase' && this.state !== 'return' && reachable && !hiding && dist < h.aggro) {
       this.state = 'chase';
       this.events.push('aggro');
     }
     if (this.state === 'chase') {
-      if (!reachable || d > h.aggro * 1.8 || fromHome > h.leash) {
+      if (!reachable || dist > h.aggro * 1.8 || fromHome > h.leash) {
         this.state = 'return';
         return;
       }
+      let speed = h.speed;
+      if (h.pounce) {
+        if (this.pounceT > 0) {
+          this.pounceT -= dt;
+          speed = h.pounce;
+        } else if (d > 4 && d < 9 && this.pounceCooldown <= 0) {
+          this.pounceT = 0.4;
+          this.pounceCooldown = 3.5;
+          this.attackT = 1;
+        }
+      }
       const reach = this.def.radius + (pl.isMounted ? pl.mount.def.radius : 0.3) + 0.55;
-      if (d > reach - 0.25) this.moveToward(pl.pos.x, pl.pos.z, h.speed, dt);
+      if (d > reach - 0.25) this.moveToward(pl.pos.x, pl.pos.z, speed, dt);
       else this.yaw = angleDamp(this.yaw, Math.atan2(dx, dz), 8, dt);
-      if (d < reach && this.biteCooldown <= 0) {
+      if (dist < reach && this.biteCooldown <= 0) {
         this.biteCooldown = h.cooldown;
         this.attackT = 1;
         pl.hurt(h.damage, d > 1e-3 ? dx / d : 0, d > 1e-3 ? dz / d : 0);
@@ -217,7 +258,9 @@ export class Bug {
     if (!on) {
       this.rolling = false;
       this.rollAngle = 0;
+      this.shelled = false;
     }
+    this.foe = null;
   }
 
   /** 幹の表面に体を置き、はりついた姿勢を計算する */
@@ -331,9 +374,24 @@ export class Bug {
     if (d < 1e-3) return;
     this.yaw = angleDamp(this.yaw, Math.atan2(dx, dz), 6, dt);
     const step = Math.min(d, speed * dt);
+    const px = this.pos.x;
+    const pz = this.pos.z;
     this.pos.x += (dx / d) * step;
     this.pos.z += (dz / d) * step;
     this.world.resolve(this.pos, this.def.radius * 0.85);
+    // 石やキノコに引っかかって進めないときは、横にずれて回りこむ
+    if (step > 1e-4 && Math.hypot(this.pos.x - px, this.pos.z - pz) < step * 0.5) {
+      this.pos.x += (-dz / d) * step * this.dodge;
+      this.pos.z += (dx / d) * step * this.dodge;
+      this.world.resolve(this.pos, this.def.radius * 0.85);
+      this.stuckT += dt;
+      if (this.stuckT > 1.2) {
+        this.dodge = -this.dodge; // しばらく抜けられなければ、反対側から回りこむ
+        this.stuckT = 0;
+      }
+    } else if (this.stuckT > 0) {
+      this.stuckT = Math.max(0, this.stuckT - dt * 0.5);
+    }
     this.moving = true;
     this.speedNow = speed;
   }
@@ -454,6 +512,27 @@ export class Bug {
     const dz = pl.pos.z - this.pos.z;
     const d = Math.hypot(dx, dz);
     if (this.isEating) return;
+    // 敵と戦う（「待機」の指示のときは戦わない。高く飛んでいる敵には届かない）
+    if (this.foe && (this.foe.dead || this.order === 'stay' || !this.def.combat || d > 42 || this.foe.alt > 3)) this.foe = null;
+    if (this.foe) {
+      const foe = this.foe;
+      const fx = foe.pos.x - this.pos.x;
+      const fz = foe.pos.z - this.pos.z;
+      const fd = Math.hypot(fx, fz);
+      this.foeCooldown = Math.max(0, this.foeCooldown - dt);
+      if (fd > this.def.radius + foe.def.radius + 0.5) {
+        this.moveToward(foe.pos.x, foe.pos.z, this.def.followSpeed, dt);
+      } else {
+        this.yaw = angleDamp(this.yaw, Math.atan2(fx, fz), 8, dt);
+        if (this.foeCooldown <= 0) {
+          this.foeCooldown = this.def.combat.cooldown;
+          this.attackT = 1;
+          foe.takeDamage(this.def.combat.damage, this.pos.x, this.pos.z);
+          this.events.push('allyHit');
+        }
+      }
+      return;
+    }
     if (this.order === 'stay') {
       // 待機：その場から動かない。小人が近くに来たら、そちらを向く
       if (d < 5) this.yaw = angleDamp(this.yaw, Math.atan2(dx, dz), 2.5, dt);
@@ -476,6 +555,23 @@ export class Bug {
   }
 
   update(dt, ctx) {
+    // 夜にだけ出る虫：野生のうちは、昼になるとかくれ、夜になると出てくる
+    if (this.def.nightOnly) {
+      const night = !ctx.env || ctx.env.isNight;
+      if (this.dayHidden && (night || this.tamed)) {
+        this.dead = false;
+        this.dayHidden = false;
+        this.model.group.visible = true;
+        this.state = 'idle';
+        this.timer = 1;
+      } else if (!this.dayHidden && !night && !this.tamed && !this.pendingTame) {
+        this.dead = true;
+        this.dayHidden = true;
+        this.calming = false;
+        this.model.group.visible = false;
+      }
+      if (this.dayHidden) return;
+    }
     if (this.dead) {
       // 倒された敵は、しばらくすると、すみかにまた出てくる
       this.respawnT -= dt;
@@ -505,7 +601,7 @@ export class Bug {
         const want = this.tamed ? (this.order === 'stay' ? 0 : fl.follow) : this.moving ? fl.alt : 0;
         this.alt = damp(this.alt, want, 2.5, dt);
         if (this.alt < 0.02) this.alt = 0;
-      } else if (this.alt > 0) {
+      } else if (this.alt > 0 && !(this.def.hostile && this.def.hostile.flies)) {
         // 乗っていないときに浮いていたら、ゆっくり地面に降りる
         this.altVel = damp(this.altVel, -5, 3, dt);
         this.alt = Math.max(0, this.alt + this.altVel * dt);
@@ -530,7 +626,7 @@ export class Bug {
         this.events.push('tamed');
       }
     }
-    const curled = (this.state === 'curl' && !this.tamed) || this.rolling;
+    const curled = (this.state === 'curl' && !this.tamed) || this.rolling || this.shelled;
     this.curl = damp(this.curl, curled ? 1 : 0, 9, dt);
     this.fly = damp(this.fly, this.alt > 0.15 && !this.cling ? 1 : 0, 7, dt);
     this.attackT = Math.max(0, this.attackT - dt / 0.45);

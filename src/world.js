@@ -702,6 +702,9 @@ export function createWorld(scene) {
     findSpot,
     waterY: p.waterY,
     sun,
+    hemi,
+    sky,
+    sunDir,
     mushrooms,
     tree: WORLD.tree,
     /** 円の当たり判定：めり込んでいたら外へ押し出す */

@@ -71,4 +71,14 @@ export const ABILITIES = {
       return { speed: a.speed, turn: 4, minR: bug.alt > a.clearAlt ? a.clearRadius : 0 };
     },
   },
+
+  /** カタツムリ：殻にこもる。こもっている間は動けないが、敵の攻撃を受けない。 */
+  shell: {
+    keyLabel: 'Shift',
+    text: '殻にこもって身を守る（押している間）',
+    control(bug, dt, input) {
+      bug.shelled = input.down('ShiftLeft') || input.down('ShiftRight');
+      return bug.shelled ? { speed: 0, turn: 0 } : null;
+    },
+  },
 };

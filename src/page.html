@@ -20,7 +20,7 @@
         <dt>マウス</dt><dd>視点を回す</dd>
         <dt><kbd>E</kbd> <kbd>F</kbd></dt><dd>拾う・餌をあげる</dd>
         <dt><kbd>R</kbd></dt><dd>虫に乗る／降りる</dd>
-        <dt><kbd>T</kbd> <kbd>G</kbd></dt><dd>待機／追従・呼ぶ</dd>
+        <dt><kbd>T</kbd> <kbd>G</kbd> <kbd>Y</kbd></dt><dd>待機／追従・呼ぶ・敵へ号令</dd>
         <dt><kbd>1</kbd>〜<kbd>4</kbd></dt><dd>道具を手に持つ</dd>
         <dt><kbd>Q</kbd> クリック</dt><dd>殴る・道具や虫の攻撃</dd>
         <dt><kbd>C</kbd> <kbd>I</kbd></dt><dd>道具作り・持ち物</dd>
@@ -32,9 +32,27 @@
       </dl>
     </aside>
 
-    <div id="vitals" aria-label="体力"><span class="vit-k">体力</span><span class="vit-bar"><b id="hp-fill"></b></span><span id="hp-num">100</span></div>
+    <div id="vitals" aria-label="時間帯・天気・体力"><span id="clock">昼・晴れ</span><span class="vit-k">体力</span><span class="vit-bar"><b id="hp-fill"></b></span><span id="hp-num">100</span></div>
     <div id="hurt"></div>
     <div id="toasts" aria-live="polite"></div>
+
+    <!-- 画面タッチ用の操作（タブレット・スマホで、画面にさわると出る） -->
+    <div id="touch" hidden>
+      <div id="stick" hidden><i id="stick-nub"></i></div>
+      <div id="menu">
+        <button type="button" id="pause-btn">止める</button>
+        <button type="button" data-tap="KeyI">持ち物</button>
+        <button type="button" data-tap="KeyC">作る</button>
+        <button type="button" data-tap="KeyB">建てる</button>
+        <button type="button" data-tap="KeyG">口笛</button>
+        <button type="button" data-tap="KeyY">号令</button>
+      </div>
+      <div id="pad">
+        <button type="button" data-hold="ShiftLeft">走る<small>下がる</small></button>
+        <button type="button" data-tap="KeyQ">使う<small>攻撃</small></button>
+        <button type="button" data-hold="Space">ジャンプ<small>上がる</small></button>
+      </div>
+    </div>
     <div id="labels"></div>
 
     <div id="bottom">
@@ -64,7 +82,7 @@
 
   <div id="overlay">
     <div class="card">
-      <p class="eyebrow">ためし版 4 ・ 仮題</p>
+      <p class="eyebrow">ためし版 5 ・ 仮題</p>
       <h1>虫ARK</h1>
       <p class="lead">小人になって、公園の草むらで虫と仲良くなろう。</p>
       <dl class="keys">
@@ -84,7 +102,7 @@
       <button id="start-btn" type="button">はじめる</button>
       <p id="overlay-note" role="status"></p>
       <button id="reset-btn" type="button" class="quiet">記録を消して、最初からやり直す</button>
-      <p class="fine">キーボードとマウスで遊びます。持ち物・仲間・建てた物は、このブラウザに自動で保存されます。<kbd>Esc</kbd> で一時停止。くわしい操作は、遊んでいる間も左上に出ています。</p>
+      <p class="fine">キーボードとマウス、または画面タッチで遊べます（タッチは、画面の左側で移動、右側をなぞって視点）。持ち物・仲間・建てた物は、このブラウザに自動で保存されます。<kbd>Esc</kbd> で一時停止。くわしい操作は、遊んでいる間も左上に出ています。</p>
     </div>
   </div>
 </div>

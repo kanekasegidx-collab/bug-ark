@@ -62,7 +62,9 @@ export class Tools {
       const dz = b.pos.z - pl.pos.z;
       const d = Math.hypot(dx, dz);
       if (d > AIM_RANGE || d < 0.5) continue;
-      const angle = Math.acos(Math.min(1, Math.max(-1, (dx * fx + dz * fz) / d)));
+      // 高さもふくめた角度で比べる（頭の上を高く飛んでいる虫に、ねらいを取られないようにする）
+      const dy = b.pos.y + b.def.hitHeight - (pl.pos.y + 1.0);
+      const angle = Math.acos(Math.min(1, Math.max(-1, (dx * fx + dz * fz) / Math.hypot(d, dy))));
       if (angle < bestScore) {
         bestScore = angle;
         best = b;

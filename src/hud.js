@@ -5,6 +5,15 @@ import { PIECES, PIECE_ORDER } from './build.js';
 
 const $ = (id) => document.getElementById(id);
 
+/** 案内に出しているキーの名前（'E' や 'Space'）を、キーの番号に直す */
+function codeOfLabel(label) {
+  if (!label) return null;
+  if (/^[A-Z]$/.test(label)) return `Key${label}`;
+  if (/^[0-9]$/.test(label)) return `Digit${label}`;
+  if (label === 'Space') return 'Space';
+  return null;
+}
+
 /** 名札の下段に出す内容を、虫の状態から決める。key は「内容が変わったか」の判定に使う。 */
 function labelState(bug) {
   if (bug.tamed) return { key: `tamed-${bug.order}`, tamed: true, text: bug.order === 'stay' ? 'なかま・待機' : 'なかま' };
@@ -49,6 +58,11 @@ export class Hud {
       overlayNote: $('overlay-note'),
       startBtn: $('start-btn'),
       sens: $('sens'),
+      clock: $('clock'),
+      touch: $('touch'),
+      stick: $('stick'),
+      stickNub: $('stick-nub'),
+      pauseBtn: $('pause-btn'),
       hpFill: $('hp-fill'),
       hpNum: $('hp-num'),
       vitals: $('vitals'),
@@ -57,6 +71,7 @@ export class Hud {
       sensOut: $('sens-out'),
     };
     this.promptKey = '';
+    this.onKey = null; // 画面の案内やボタンを押したときに呼ばれる（引数はキーの名前）
     this.hpShown = -1;
     this.guideText = '';
     this.slots = {};
@@ -75,6 +90,8 @@ export class Hud {
       slot.title = ITEMS[id].name;
       const keyBadge = TOOLS[id] ? `<em>${TOOLS[id].keyLabel}</em>` : '';
       slot.innerHTML = `${keyBadge}${ITEMS[id].icon}<b>0</b>`;
+      // 道具の枠は、押して手に持てる（タッチ操作や、ドラッグで視点を回す環境のため）
+      if (TOOLS[id]) slot.addEventListener('pointerdown', () => this.onKey && this.onKey(TOOLS[id].key));
       this.el.itembar.appendChild(slot);
       this.slots[id] = slot;
 
@@ -191,6 +208,46 @@ export class Hud {
     }
   }
 
+  /** 時間帯と天気の表示（内容が変わったときだけ書きかえる） */
+  setClock(text) {
+    if (text === this.clockText) return;
+    this.clockText = text;
+    this.el.clock.textContent = text;
+  }
+
+  /** タッチ操作用のボタンを出し、入力とつなぐ */
+  enableTouch(input) {
+    this.el.touch.hidden = false;
+    this.el.help.hidden = true; // キーボードの案内は、じゃまになるので消す
+    document.getElementById('app').classList.add('touch');
+  }
+
+  /** 画面のボタン（押しつづける／1回押す）を、入力とつなぐ */
+  bindButtons(input) {
+    for (const btn of this.el.touch.querySelectorAll('button[data-hold]')) {
+      const code = btn.dataset.hold;
+      const set = (on) => (e) => {
+        e.preventDefault();
+        input.hold(code, on);
+        btn.classList.toggle('on', on);
+      };
+      btn.addEventListener('pointerdown', set(true));
+      for (const type of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(type, set(false));
+    }
+    for (const btn of this.el.touch.querySelectorAll('button[data-tap]')) {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        input.press(btn.dataset.tap);
+      });
+    }
+    input.onStick = (stick, active) => {
+      this.el.stick.hidden = !active;
+      if (!active) return;
+      this.el.stick.style.transform = `translate(${stick.ox}px, ${stick.oy}px)`;
+      this.el.stickNub.style.transform = `translate(${stick.x * 44}px, ${stick.y * 44}px)`;
+    };
+  }
+
   /** 体力の表示を更新する（数字が変わったときだけ書きかえる） */
   setHp(hp, max) {
     const n = Math.ceil(hp);
@@ -258,6 +315,9 @@ export class Hud {
       ...list.map((p) => {
         const div = document.createElement('div');
         div.className = p.keyLabel ? 'prompt' : 'prompt hint';
+        // 案内は、押しても同じ操作ができる（押しつづける操作は、画面右下のボタンを使う）
+        const code = p.key || codeOfLabel(p.keyLabel);
+        if (code) div.addEventListener('pointerdown', () => this.onKey && this.onKey(code));
         if (p.keyLabel) {
           const kbd = document.createElement('kbd');
           kbd.textContent = p.keyLabel;

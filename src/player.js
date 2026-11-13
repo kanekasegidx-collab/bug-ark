@@ -133,6 +133,11 @@ export class Player {
   /** 敵にかみつかれる。虫に乗っているときは、虫が守ってくれてダメージが半分になる */
   hurt(amount, dirX, dirZ) {
     if (this.dead || this.sinceHurt < 0.35) return;
+    if (this.mount && this.mount.shelled) {
+      this.events.push('guarded'); // 殻にこもったカタツムリが、攻撃をはね返す
+      this.sinceHurt = 0.2;
+      return;
+    }
     this.hp = Math.max(0, this.hp - (this.mount ? amount * 0.5 : amount));
     this.sinceHurt = 0;
     this.knock(dirX, dirZ, 6);

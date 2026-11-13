@@ -9,6 +9,7 @@ import { Tools, TOOLS, TOOL_ORDER, PUNCH } from './tools.js';
 import { Harvest } from './harvest.js';
 import { Builder, PIECES, PIECE_ORDER } from './build.js';
 import { readSave, writeSave, clearSave } from './save.js';
+import { Environment } from './env.js';
 import { Inventory } from './inventory.js';
 import { Bugs } from './bugs/index.js';
 import { getTamingMethod } from './taming/index.js';
@@ -41,6 +42,7 @@ function boot() {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 900);
   const world = createWorld(scene);
+  const env = new Environment(scene, world); // 昼と夜、天気
   const input = new Input(canvas);
   const player = new Player(scene, world);
   const rig = new CameraRig(camera);
@@ -72,7 +74,7 @@ function boot() {
     noSave: false, // 記録を消した直後など、保存してはいけないとき
     loaded: false, // 前回の記録から始めたか
   };
-  const ctx = { player, world, inventory, bugs, pickups, time: 0 };
+  const ctx = { player, world, inventory, bugs, pickups, env, time: 0 };
 
   // ---- 記録の保存と読みこみ（持ち物・仲間・建てた物・小人の場所）----
   function collectSave() {
@@ -85,6 +87,7 @@ function boot() {
       bugs: bugs.list.map((b) => ({ id: b.typeId, tamed: b.tamed, trust: b.tamed ? 1 : round(b.trust), x: round(b.pos.x), z: round(b.pos.z), order: b.order })),
       built: builder.placed.map((it) => ({ id: it.id, x: round(it.x), z: round(it.z), yaw: round(it.yaw) })),
       flags: { everRode: state.everRode, everFlew: state.everFlew },
+      clock: Math.round(env.clock * 100) / 100,
     };
   }
   function save() {
@@ -129,6 +132,7 @@ function boot() {
       }
       state.everRode = !!(data.flags && data.flags.everRode);
       state.everFlew = !!(data.flags && data.flags.everFlew);
+      if (Number.isFinite(data.clock) && data.clock >= 0 && data.clock < 24) env.clock = data.clock;
       return true;
     } catch {
       return false;
@@ -158,6 +162,16 @@ function boot() {
   hud.renderBuild(builder, inventory);
   hud.renderItems(inventory);
   hud.bindSensitivity(input);
+
+  // 画面の案内・ボタンを押したときも、キーを押したのと同じに扱う（タッチ操作のため）
+  hud.onKey = (code) => input.press(code);
+  hud.bindButtons(input);
+  input.onTouchMode = () => hud.enableTouch();
+  hud.el.pauseBtn.addEventListener('click', () => {
+    if (state.running) pause();
+  });
+  let lastPhase = env.phaseName;
+  let lastWeather = env.weatherName;
 
   function changeSensitivity(delta) {
     const v = input.setSensitivity(input.sensitivity + delta);
@@ -192,6 +206,7 @@ function boot() {
     quality.level = level;
     world.setGrassShadows(level < 2);
     world.sun.castShadow = level < 3;
+    bugs.glow.visible = level < 2; // 重い端末では、ホタルの明かりを省く
     resize();
   }
   function measureQuality(dt) {
@@ -234,7 +249,7 @@ function boot() {
       run();
       if (!state.hintedDrag) {
         state.hintedDrag = true;
-        hud.toast('マウスをドラッグすると、視点を回せます');
+        hud.toast(input.isTouch ? '画面の左側で移動、右側をなぞると視点を回せます' : 'マウスをドラッグすると、視点を回せます');
       }
     } else {
       hud.showOverlay('pause', 'もう一度ボタンを押してください');
@@ -430,7 +445,7 @@ function boot() {
     bugs.update(dt, ctx);
     pickups.update(dt, state.time);
     tools.update(dt, ctx);
-    harvest.update(dt);
+    harvest.update(dt * (env.raining ? 3 : 1)); // 雨の間は、キノコが早く生える
     builder.update(ctx, rig.yaw);
 
     // 小人がダメージを受けた・たおれた
@@ -438,6 +453,8 @@ function boot() {
       if (ev === 'hurt') {
         hud.flashHurt();
         sfx.play('ram');
+      } else if (ev === 'guarded') {
+        sfx.play('hit');
       } else if (ev === 'down') {
         // たおれたら、寝床（なければ最初の場所）で目をさます。持ち物や仲間はそのまま
         const bed = [...builder.placed].reverse().find((it) => it.id === 'bed');
@@ -536,6 +553,8 @@ function boot() {
             state.hintedFled = true;
             hud.toast(b.def.taming.method === 'trap' ? `${b.def.name}は、近づくと逃げてしまう。草の罠（Cキーで作る）を使おう` : `${b.def.name}が逃げた。走らずに近づいて、じっと待とう`);
           }
+        } else if (ev === 'allyHit') {
+          sfx.play('hit');
         } else if (ev === 'leap') {
           sfx.play('throw');
         } else if (ev === 'angry') {
@@ -562,6 +581,35 @@ function boot() {
         }
       }
       b.events.length = 0;
+    }
+
+    // 号令：正面にいる敵（いなければ、いちばん近い敵）に、ついてきている仲間を向かわせる
+    const fighters = bugs.list.filter((b) => b.tamed && !b.mounted && b.def.combat && b.order !== 'stay');
+    let nearFoe = null;
+    {
+      const fx = -Math.sin(rig.yaw);
+      const fz = -Math.cos(rig.yaw);
+      let best = 26;
+      for (const b of bugs.list) {
+        if (!b.def.hostile || b.dead || b.alt > 3) continue;
+        const dx = b.pos.x - player.pos.x;
+        const dz = b.pos.z - player.pos.z;
+        const d = Math.hypot(dx, dz);
+        const score = d - ((dx * fx + dz * fz) / (d || 1)) * 8; // 正面にいる敵を優先する
+        if (d < 26 && score < best) {
+          best = score;
+          nearFoe = b;
+        }
+      }
+    }
+    if (input.wasPressed('KeyY')) {
+      if (!fighters.length) hud.toast('戦える仲間が、そばにいない');
+      else if (!nearFoe) hud.toast('近くに敵がいない');
+      else {
+        for (const b of fighters) b.foe = nearFoe;
+        sfx.play('whistle');
+        hud.toast(`${nearFoe.def.name}に、仲間を向かわせた`);
+      }
     }
 
     // 口笛：待機中の仲間もふくめて、全員を呼ぶ
@@ -667,6 +715,7 @@ function boot() {
       if (node) prompts.push({ keyLabel: 'Q', text: held ? `${node.name}を${ITEMS[held].name}でたたく` : `${node.name}を殴る` });
       else if (held) prompts.push({ keyLabel: 'Q', text: `${ITEMS[held].name}を${TOOLS[held].verb}` });
     }
+    if (!builder.active && nearFoe && fighters.length) prompts.push({ keyLabel: 'Y', text: `仲間を${nearFoe.def.name}に向かわせる` });
     if (!builder.active && player.hp < player.maxHp * 0.7 && inventory.count('berry') > 0) prompts.push({ keyLabel: 'X', text: '木の実を食べる（体力を回復）' });
     hud.setPrompts(prompts);
     hud.setGuide(guideText(nearWild));
@@ -679,6 +728,19 @@ function boot() {
     const mount = player.mount;
     const focus = mount ? mount.pos : player.pos;
     rig.update(dt, input, focus, mount ? mount.def.camLift : 1.0, world, mount ? mount.def.camDist : 1);
+
+    // 昼と夜、天気
+    env.update(dt, focus);
+    hud.setClock(`${env.phaseName}・${env.weatherName}`);
+    if (env.phaseName !== lastPhase) {
+      lastPhase = env.phaseName;
+      if (lastPhase === '夜') hud.toast('夜になった。ホタルが出てくる');
+      else if (lastPhase === '明け方') hud.toast('夜が明けてきた');
+    }
+    if (env.weatherName !== lastWeather) {
+      lastWeather = env.weatherName;
+      hud.toast(env.raining ? '雨が降ってきた。アリは巣にこもり、キノコが早く生える' : '雨が上がった');
+    }
     // まわりの草を見えなくする半径。高く飛んでいるときは、真下の草を消さない
     const heroR = mount ? THREE.MathUtils.lerp(-2.2, mount.def.heroRadius, Math.max(0, 1 - mount.alt / 8)) : 2.4;
     world.update(dt, state.visualTime, focus, camera, rig.viewDist, heroR);
@@ -700,20 +762,24 @@ function boot() {
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
     last = now;
     state.visualTime += dt;
+    // state.manual は自動の動作確認用。true の間は、確認側が1コマずつ進めるので、ここでは進めない
+    // （両方が同時に進めると、動かすたびに結果が変わってしまい、確認が安定しない）
     if (state.running) {
-      state.time += dt;
-      step(dt);
+      if (!state.manual) {
+        state.time += dt;
+        step(dt);
+      }
     } else {
       idle(dt);
     }
     renderer.render(scene, camera);
-    input.endFrame();
+    if (!(state.manual && state.running)) input.endFrame();
   }
   player.animate(0, 'ground');
   requestAnimationFrame(frame);
 
   // 動作確認用（開発時にブラウザのコンソールや自動テストから中を見るための窓口）
-  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, applyQuality, run, step, renderer, scene, camera, save, collectSave };
+  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, applyQuality, run, step, renderer, scene, camera, save, collectSave, env };
 }
 
 boot();

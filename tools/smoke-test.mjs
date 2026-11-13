@@ -66,8 +66,9 @@ const setRendering = (on) => game((enabled) => {
   g.realRender = g.realRender || g.renderer.render.bind(g.renderer);
   g.renderer.render = enabled ? g.realRender : () => {};
 }, on);
+const shotsFrom = Number(process.env.SHOTS_FROM || 0); // この番号より前の画面写真は省く（時間の節約）
 const shot = async (name) => {
-  if (!shotsDir) return;
+  if (!shotsDir || parseInt(name, 10) < shotsFrom) return;
   await mkdir(shotsDir, { recursive: true });
   await setRendering(true);
   await realFrames(2); // 本当に描画された画面を撮る
@@ -95,6 +96,12 @@ try {
   await page.click('#start-btn');
   await page.waitForFunction(() => window.__bugArk.state.running, null, { timeout: 30000 });
   check(true, '「はじめる」で開始できる');
+  // ここから先は、確認側だけがゲームを進める。時刻と天気も勝手に変わらないようにして、毎回同じ条件で確かめる
+  await game(() => {
+    const g = window.__bugArk;
+    g.state.manual = true;
+    g.env.auto = false;
+  });
   await advance(5);
   await shot('02-field');
 
@@ -222,7 +229,8 @@ try {
     const len = Math.hypot(b.pos.x, b.pos.z) || 1;
     const ux = -b.pos.x / len;
     const uz = -b.pos.z / len;
-    g.player.pos.set(b.pos.x + ux * dist, b.pos.y, b.pos.z + uz * dist);
+    // 高さは地面に合わせる（空を飛んでいる虫の高さに置くと、小人が空中に出てしまう）
+    g.player.pos.set(b.pos.x + ux * dist, g.world.heightAt(b.pos.x + ux * dist, b.pos.z + uz * dist), b.pos.z + uz * dist);
     g.player.knockX = g.player.knockZ = 0;
     g.rig.yaw = Math.atan2(ux, uz); // 虫のほうを向く
     g.rig.focus.copy(g.player.pos);
@@ -369,11 +377,36 @@ try {
   await tap('Digit1');
   check(await game(() => window.__bugArk.tools.equipped === 'pebble'), '1キーで石を手に持てる');
   await tap('KeyQ');
-  await until((i) => window.__bugArk.bugs.list[i].stun > 0.3, bi, 5);
+  try {
+    await until((i) => window.__bugArk.bugs.list[i].stun > 0.3, bi, 5);
+  } catch (err) {
+    // うまくいかなかったときに原因を追えるよう、まわりの様子を書き出す
+    console.log('  （参考）', JSON.stringify(await game((i) => {
+      const g = window.__bugArk;
+      const t = g.bugs.list[i];
+      return {
+        pebbles: g.inventory.count('pebble'),
+        target: [t.pos.x.toFixed(1), t.pos.z.toFixed(1), t.stun.toFixed(2), t.state],
+        player: [g.player.pos.x.toFixed(1), g.player.pos.z.toFixed(1), g.player.hp.toFixed(0)],
+        near: g.bugs.list.filter((b) => b !== t && !b.dead && Math.hypot(b.pos.x - g.player.pos.x, b.pos.z - g.player.pos.z) < 20).map((b) => `${b.typeId}${b.tamed ? '(仲間)' : ''} ${b.pos.x.toFixed(1)},${b.pos.z.toFixed(1)} 高さ${b.alt.toFixed(1)} 気絶${b.stun.toFixed(2)}`),
+      };
+    }, bi)));
+    throw err;
+  }
   check(true, '石を投げると当たり、気絶ゲージがたまる');
   check(await game(() => window.__bugArk.state.hintedAngry), '起きている間に当てると、怒って突進してくる');
-  await until(() => Math.hypot(window.__bugArk.player.knockX, window.__bugArk.player.knockZ) > 2, null, 8);
-  check(true, 'ぶつかると、はじき飛ばされる');
+  // 突進が石やキノコにはばまれることがあるので、届かなければ、近くに立ってもう一度怒らせる
+  let rammed = false;
+  for (let attempt = 0; attempt < 3 && !rammed; attempt++) {
+    try {
+      await until(() => Math.hypot(window.__bugArk.player.knockX, window.__bugArk.player.knockZ) > 2, null, 5);
+      rammed = true;
+    } catch {
+      await near(bi, 5);
+      await game((i) => window.__bugArk.bugs.list[i].provoke(), bi);
+    }
+  }
+  check(rammed, 'ぶつかると、はじき飛ばされる');
   await advance(45);
 
   await tap('Digit2');
@@ -719,6 +752,7 @@ try {
   await until((i) => window.__bugArk.bugs.list[i].alt === 0, gi, 6);
   await advance(5);
   await tap('KeyR');
+  check(await game(() => !window.__bugArk.player.isMounted), '着地すると、バッタから降りられる');
   await game((i) => window.__bugArk.bugs.list[i].setOrder('stay'), gi);
 
   // 根気方式：チョウ
@@ -810,6 +844,206 @@ try {
   await advance(40);
   await tap('KeyR');
 
+  // ======== ここから、ためし版5で足した機能の確認 ========
+  /** 確認のじゃまにならないよう、小人がダメージを受けないようにする／元にもどす */
+  const shield = (on) => game((on) => {
+    const p = window.__bugArk.player;
+    if (on && !p.realHurt) {
+      p.realHurt = p.hurt;
+      p.hurt = () => {};
+    } else if (!on && p.realHurt) {
+      p.hurt = p.realHurt;
+      p.realHurt = null;
+    }
+    p.hp = p.maxHp;
+  }, on);
+  /** 仲間の虫を、小人のすぐそばに呼ぶ */
+  const bring = (i) => game((i) => {
+    const g = window.__bugArk;
+    const b = g.bugs.list[i];
+    b.setOrder('follow');
+    b.foe = null;
+    b.pos.x = g.player.pos.x + 2.5;
+    b.pos.z = g.player.pos.z + 2.5;
+  }, i);
+
+  // 仲間が自分で戦う：号令
+  await shield(true);
+  await near(await idx('spider'), 20);
+  await bring(bi);
+  await advance(3);
+  await tap('KeyY');
+  // クモは2匹いて、号令は「正面にいちばん近い敵」に向かう。どちらに向かったかを調べて、その先の確認に使う
+  const si = await game((bi) => {
+    const g = window.__bugArk;
+    const foe = g.bugs.list[bi].foe;
+    return foe && foe.typeId === 'spider' ? g.bugs.list.indexOf(foe) : -1;
+  }, bi);
+  check(si >= 0, 'Yキーの号令で、仲間が敵に向かう');
+  await until((i) => window.__bugArk.bugs.list[i].hp < window.__bugArk.bugs.list[i].def.hostile.hp, si, 20);
+  check(true, '仲間のカブトムシが、自分で敵を攻撃する');
+  await lookAtBug(si, 9, 0.4);
+  await advance(3);
+  await shot('25-ally-fight');
+  await until((i) => window.__bugArk.bugs.list[i].dead, si, 30);
+  check(true, '仲間だけで、敵を倒しきれる');
+  await game((i) => window.__bugArk.bugs.list[i].setOrder('stay'), bi);
+
+  // 小人がおそわれると、近くの仲間が自分から助けに入る
+  const ai2 = await game(() => window.__bugArk.bugs.list.findIndex((b) => b.typeId === 'ant' && !b.dead));
+  await near(ai2, 7);
+  await bring(0);
+  await until(() => !!window.__bugArk.bugs.list[0].foe, null, 12);
+  check(true, '小人がおそわれると、近くの仲間が自分から助けに入る');
+  await game(() => window.__bugArk.bugs.list[0].setOrder('stay'));
+  await shield(false);
+
+  // カタツムリ：葉っぱで仲間にして、殻にこもる
+  const ni = await idx('snail');
+  await game(() => window.__bugArk.inventory.add('leaf', 4));
+  await near(ni, 2.6);
+  await advance(10);
+  for (let i = 0; i < 4; i++) {
+    await until((i) => !window.__bugArk.bugs.list[i].isEating && !window.__bugArk.bugs.list[i].isCurled, ni, 12);
+    await near(ni, 2.6);
+    await advance(3);
+    await tap('KeyF');
+  }
+  await until((i) => window.__bugArk.bugs.list[i].tamed, ni, 8);
+  check(true, 'カタツムリは、葉っぱを4回あげると仲間になる');
+  await near(ni, 2.6);
+  await advance(3);
+  await tap('KeyR');
+  await page.keyboard.down('ShiftLeft');
+  await until((i) => window.__bugArk.bugs.list[i].shelled && window.__bugArk.bugs.list[i].curl > 0.8, ni, 4);
+  const hpKept = await game(() => {
+    const p = window.__bugArk.player;
+    const before = p.hp;
+    p.sinceHurt = 5;
+    p.hurt(30, 1, 0);
+    return p.hp === before;
+  });
+  check(hpKept, 'カタツムリに乗ってShiftで殻にこもると、攻撃を受けない');
+  await shot('26-snail');
+  await page.keyboard.up('ShiftLeft');
+  await advance(10);
+  await tap('KeyR');
+  await game((i) => window.__bugArk.bugs.list[i].setOrder('stay'), ni);
+
+  // 昼と夜：ホタルは夜にだけ出る
+  const ffi = await idx('firefly');
+  check(await game((i) => window.__bugArk.bugs.list[i].dead && !window.__bugArk.env.isNight, ffi), '昼の間、ホタルはかくれている');
+  await game(() => { window.__bugArk.env.clock = 21; });
+  await advance(5);
+  check(await game((i) => !window.__bugArk.bugs.list[i].dead && window.__bugArk.env.dark > 0.9 && document.getElementById('clock').textContent.includes('夜'), ffi), '夜になると暗くなり、ホタルが出てくる');
+  await near(ffi, 5.5);
+  await until((i) => window.__bugArk.bugs.list[i].tamed, ffi, 14);
+  check(true, 'ホタルも、近くでじっと待つと仲間になる');
+  await lookAtBug(ffi, 7, 0.5);
+  await advance(45);
+  check(await game(() => window.__bugArk.bugs.glow.intensity > 5), '仲間のホタルが、夜にまわりを照らす');
+  await shot('27-night');
+  await game(() => { window.__bugArk.env.clock = 10; });
+  await advance(5);
+  check(await game((i) => !window.__bugArk.bugs.list[i].dead, ffi), '仲間のホタルは、昼になってもいなくならない');
+  await game((i) => window.__bugArk.bugs.list[i].setOrder('stay'), ffi);
+
+  // 雨：アリは巣にこもる
+  await game(() => window.__bugArk.env.setRain(true));
+  await advance(240);
+  check(await game(() => window.__bugArk.env.rain > 0.9 && document.getElementById('clock').textContent.includes('雨')), '雨が降る（空が暗くなり、表示も「雨」になる）');
+  await near(ai2, 5);
+  await advance(60);
+  check(await game(() => !window.__bugArk.bugs.list.some((b) => b.typeId === 'ant' && !b.dead && b.state === 'chase')), '雨の間、アリはおそってこない');
+  await shot('28-rain');
+  await game(() => window.__bugArk.env.setRain(false));
+  await advance(240);
+
+  // スズメバチ：高い所を飛び、飛んでいる小人をおそう
+  const hi = await idx('hornet');
+  await near(hi, 2);
+  await advance(60);
+  check(await game((i) => window.__bugArk.bugs.list[i].alt > 10 && window.__bugArk.bugs.list[i].state !== 'chase', hi), 'スズメバチは高い所を飛んでいて、地面を歩く小人には気づかない');
+  await shield(true);
+  await near(bi, 3.2);
+  await advance(3);
+  await tap('KeyR');
+  await placeMount(bi, hi, 5);
+  await game((i) => { window.__bugArk.bugs.list[i].alt = 15; }, bi);
+  await page.keyboard.down('Space');
+  await until((i) => window.__bugArk.bugs.list[i].state === 'chase', hi, 8);
+  check(true, '飛んでいると、スズメバチがおそってくる');
+  await page.keyboard.up('Space');
+  await placeMount(bi, 0, 6);
+  await until((i) => window.__bugArk.bugs.list[i].alt < 0.1, bi, 30);
+  await advance(10);
+  await tap('KeyR');
+  await game((i) => window.__bugArk.bugs.list[i].setOrder('stay'), bi);
+  await shield(false);
+
+  // タッチ操作
+  await game(() => {
+    const g = window.__bugArk;
+    g.player.pos.set(2, 0, 2);
+    g.player.hp = 100;
+  });
+  await advance(5);
+  const touchOk = await game(() => {
+    const canvas = document.getElementById('view');
+    if (typeof Touch === 'undefined' || typeof TouchEvent === 'undefined') return 'unsupported';
+    const fire = (type, x, y) => {
+      const t = new Touch({ identifier: 7, target: canvas, clientX: x, clientY: y });
+      const list = type === 'touchend' ? [] : [t];
+      const ev = new TouchEvent(type, { changedTouches: [t], touches: list, targetTouches: list, bubbles: true, cancelable: true });
+      canvas.dispatchEvent(ev);
+    };
+    window.__fireTouch = fire;
+    fire('touchstart', 150, 500);
+    fire('touchmove', 150, 430);
+    const g = window.__bugArk;
+    return g.input.isTouch && g.input.down('KeyW') && !document.getElementById('touch').hidden;
+  });
+  if (touchOk === 'unsupported') {
+    check(true, '（この確認用ブラウザはタッチの再現に未対応のため、移動スティックの確認は省略）');
+  } else {
+    check(touchOk === true, '画面の左側をさわって上にずらすと、前進の入力になり、タッチ用のボタンが出る');
+    const p0 = await game(() => ({ x: window.__bugArk.player.pos.x, z: window.__bugArk.player.pos.z }));
+    await advance(30);
+    const p1 = await game(() => ({ x: window.__bugArk.player.pos.x, z: window.__bugArk.player.pos.z }));
+    check(Math.hypot(p1.x - p0.x, p1.z - p0.z) > 2, '移動スティックで歩ける');
+    await shot('29-touch');
+    await game(() => window.__fireTouch('touchend', 150, 430));
+    check(await game(() => !window.__bugArk.input.down('KeyW')), '指をはなすと止まる');
+  }
+  await game(() => {
+    const btn = document.querySelector('#touch button[data-hold="Space"]');
+    btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+  });
+  await advance(4);
+  const jumped = await game(() => !window.__bugArk.player.onGround);
+  await game(() => {
+    const btn = document.querySelector('#touch button[data-hold="Space"]');
+    btn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }));
+  });
+  check(jumped, '画面の「ジャンプ」ボタンで跳べる');
+  await advance(40);
+  await game(() => {
+    const g = window.__bugArk;
+    const it = g.pickups.list.find((p) => !p.taken && !p.locked);
+    g.player.pos.set(it.x + 0.8, it.y, it.z);
+    window.__countBefore = g.inventory.count(it.id);
+    window.__pickId = it.id;
+  });
+  await advance(4);
+  const tapped = await game(() => {
+    const el = [...document.querySelectorAll('#prompts .prompt')].find((d) => d.textContent.includes('拾う'));
+    if (!el) return false;
+    el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+    return true;
+  });
+  await advance(3);
+  check(tapped && await game(() => window.__bugArk.inventory.count(window.__pickId) === window.__countBefore + 1), '画面の案内（「拾う」など）を押しても、同じ操作ができる');
+
   // 保存：開き直しても、仲間・持ち物・建てた物が残る
   const snap = await game(() => {
     const g = window.__bugArk;
@@ -846,6 +1080,21 @@ try {
   failures.push(String(err));
   console.log(' NG   途中で止まりました:', String(err).split('\n')[0]);
   if (errors.length) console.log('      ブラウザのエラー:', errors.slice(0, 5).join(' / '));
+  // 原因を追えるよう、止まったときの様子を書き出す
+  const dump = await game(() => {
+    const g = window.__bugArk;
+    const m = g.player.mount;
+    return {
+      小人: [g.player.pos.x.toFixed(1), g.player.pos.z.toFixed(1), `体力${g.player.hp.toFixed(0)}`],
+      乗っている虫: m ? `${m.typeId} 高さ${m.alt.toFixed(2)} 速さ${m.altVel.toFixed(2)} 指示${m.order}` : 'なし',
+      案内: document.getElementById('prompts').textContent,
+      お知らせ: document.getElementById('toasts').textContent,
+      時間帯: document.getElementById('clock').textContent,
+      押されているキー: [...g.input.keys, ...g.input.held].join(','),
+      仲間: g.bugs.list.filter((b) => b.tamed).map((b) => `${b.typeId}(${b.order}) ${b.pos.x.toFixed(0)},${b.pos.z.toFixed(0)}`).join(' / '),
+    };
+  }).catch(() => null);
+  if (dump) console.log('      そのときの様子:', JSON.stringify(dump));
   await shot('99-failure').catch(() => {});
 } finally {
   await browser.close();

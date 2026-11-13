@@ -8,12 +8,18 @@ import { createGrasshopperModel } from './grasshopper.js';
 import { createButterflyModel } from './butterfly.js';
 import { createAntModel } from './ant.js';
 import { createMantisModel } from './mantis.js';
+import { createSnailModel } from './snail.js';
+import { createFireflyModel } from './firefly.js';
+import { createSpiderModel } from './spider.js';
+import { createHornetModel } from './hornet.js';
 import { WORLD } from '../world.js';
 
 /** 敵のすみか。アリの巣は地面にもり上がった土の山、カマキリは草むらの奥にいる */
 export const LAIRS = {
   ant: { x: -24, z: 30 },
   mantis: { x: 36, z: -30 },
+  spider: { x: 8, z: 44 },
+  hornet: { x: -6, z: -46 },
 };
 const nearLair = (lair, max) => (x, z) => Math.hypot(x - lair.x, z - lair.z) < max;
 /** すみかのまわりの空いている場所を返す（かならず、すみかの近くになる） */
@@ -27,7 +33,7 @@ const aroundLair = (lair, spread, margin) => (world, rng) => {
   }
   return { x: lair.x, z: lair.z };
 };
-const awayFromLairs = (x, z) => !nearLair(LAIRS.ant, 14)(x, z) && !nearLair(LAIRS.mantis, 14)(x, z);
+const awayFromLairs = (x, z) => !nearLair(LAIRS.ant, 14)(x, z) && !nearLair(LAIRS.mantis, 14)(x, z) && !nearLair(LAIRS.spider, 14)(x, z);
 
 export const BUG_TYPES = {
   pillbug: {
@@ -45,6 +51,7 @@ export const BUG_TYPES = {
     followSpeed: 9.4, // 仲間になってから、ついてくる速さ
     mountSpeed: 10.2, // 乗って移動する速さ（小人の走りより速い）
     rideable: true,
+    combat: { damage: 2, cooldown: 1.2 }, // 仲間になってから、自分で敵と戦うときの強さ
     curlsWhenScared: true, // おどろくと丸くなる
     approachesFood: true, // 好物を持った小人に寄ってくる
     camLift: 1.45, // 乗ったときのカメラの高さ
@@ -91,6 +98,7 @@ export const BUG_TYPES = {
     curlsWhenScared: false,
     approachesFood: false,
     chargesWhenHit: true, // たたかれると怒って突進してくる
+    combat: { damage: 4, cooldown: 1.1 },
     chargeSpeed: 6.4,
     camLift: 2.7,
     camDist: 1.55,
@@ -135,6 +143,7 @@ export const BUG_TYPES = {
     rideable: true,
     curlsWhenScared: false,
     approachesFood: false,
+    combat: { damage: 2, cooldown: 0.9 },
     // すばやくて、小人が近づくと、はねて逃げる
     flees: { range: 7.5, speed: 10.5, seconds: 1.1 },
     camLift: 1.9,
@@ -215,6 +224,7 @@ export const BUG_TYPES = {
       leash: 34, // すみかからこれ以上はなれると、あきらめて帰る
       respawn: 70, // 倒してから、また出てくるまでの時間
       drop: 'berry', // 倒すと落とす物
+      hidesInRain: true, // 雨の間は、巣に帰って出てこない
     },
     taming: { method: 'none', amount: 1 },
   },
@@ -239,6 +249,118 @@ export const BUG_TYPES = {
       leash: 30,
       respawn: 150,
       drop: 'berry',
+    },
+    taming: { method: 'none', amount: 1 },
+  },
+
+  // ---- ここから下は、ためし版5で足した虫。記録の並び順を守るため、新しい虫はかならず末尾に足す ----
+  snail: {
+    name: 'カタツムリ',
+    sciName: 'Euhadra peliomphala',
+    createModel: createSnailModel,
+    count: 2,
+    // 水たまりのまわりの、しめった場所に出る
+    spawn: (world, rng) =>
+      world.findSpot(rng, {
+        margin: 2.2,
+        test: (x, z) => {
+          const d = Math.hypot(x - WORLD.puddle.x, z - WORLD.puddle.z);
+          return d > 15 && d < 27;
+        },
+      }),
+    radius: 1.05,
+    labelHeight: 2.9,
+    seatHeight: 2.35,
+    hitHeight: 1.0,
+    wanderSpeed: 0.4,
+    followSpeed: 4.6, // ついてくるのは、ゆっくり
+    mountSpeed: 3.8,
+    rideable: true,
+    curlsWhenScared: true, // おどろくと殻にこもる
+    approachesFood: true,
+    camLift: 2.3,
+    camDist: 1.15,
+    heroRadius: 3.2,
+    ability: {
+      id: 'shell', // 殻にこもって身を守る
+    },
+    taming: { method: 'feed', food: 'leaf', amount: 4 },
+  },
+
+  firefly: {
+    name: 'ホタル',
+    sciName: 'Luciola cruciata',
+    createModel: createFireflyModel,
+    count: 3,
+    spawn: (world, rng) => world.findSpot(rng, { margin: 2.5, minR: 12, maxR: 46, test: awayFromLairs }),
+    nightOnly: true, // 野生のホタルは、夜にだけ出てくる
+    glows: true, // まわりを照らす
+    radius: 0.9,
+    labelHeight: 2.9,
+    seatHeight: 1.2,
+    hitHeight: 1.0,
+    wanderSpeed: 2.0,
+    followSpeed: 9.8,
+    mountSpeed: 5.5,
+    rideable: true,
+    curlsWhenScared: false,
+    approachesFood: false,
+    flees: { range: 9, runSpeed: 6.8, closeRange: 3.4, speed: 7.5, seconds: 1.5 },
+    flutters: { alt: 2.3, follow: 1.9 },
+    camLift: 1.7,
+    camDist: 1.15,
+    heroRadius: 3.0,
+    ability: { id: 'hover', speed: 11, climb: 6.5, maxAlt: 90, clearAlt: 5, clearRadius: 4.5 },
+    taming: { method: 'patience', amount: 8, range: 7 },
+  },
+
+  spider: {
+    name: 'ハエトリグモ',
+    sciName: 'Plexippus paykulli',
+    createModel: createSpiderModel,
+    count: 2,
+    spawn: aroundLair(LAIRS.spider, 5, 1.8),
+    radius: 1.25,
+    labelHeight: 2.6,
+    hitHeight: 0.9,
+    wanderSpeed: 1.6,
+    rideable: false,
+    hostile: {
+      hp: 12,
+      damage: 12,
+      aggro: 14,
+      speed: 7.6,
+      pounce: 17, // 少しはなれた所から、この速さでとびかかる
+      cooldown: 1.5,
+      leash: 32,
+      respawn: 120,
+      drop: 'mushroom',
+    },
+    taming: { method: 'none', amount: 1 },
+  },
+
+  hornet: {
+    name: 'スズメバチ',
+    sciName: 'Vespa mandarinia',
+    createModel: createHornetModel,
+    count: 2,
+    spawn: aroundLair(LAIRS.hornet, 6, 1.5),
+    radius: 1.1,
+    labelHeight: 2.4,
+    hitHeight: 1.1,
+    wanderSpeed: 3.2,
+    rideable: false,
+    hostile: {
+      hp: 8,
+      damage: 14,
+      aggro: 13, // 高い所を飛んでいるので、地面を歩いている小人には気づきにくい
+      speed: 9.4,
+      cooldown: 1.6,
+      leash: 46,
+      respawn: 150,
+      drop: 'berry',
+      flies: true, // 空を飛ぶ。飛んでいる小人も追いかける
+      cruise: 17, // ふだん飛んでいる高さ
     },
     taming: { method: 'none', amount: 1 },
   },

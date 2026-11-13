@@ -26,6 +26,30 @@ export class Bugs {
     m.castShadow = true;
     m.receiveShadow = true;
     scene.add(m);
+
+    // 光る虫（ホタル）が、夜にまわりを照らすための明かり。明かりは1つだけ用意して、小人に近いホタルの所に置く
+    this.glow = new THREE.PointLight(0xdfff8a, 0, 22, 1.4);
+    scene.add(this.glow);
+  }
+
+  /** 光る虫の明かりを動かす。仲間のホタルは明るく、野生のホタルはほんのり光る */
+  updateGlow(dt, ctx) {
+    const night = !!ctx.env && ctx.env.dark > 0.3;
+    let best = null;
+    let bestD = 40;
+    if (night) {
+      for (const b of this.list) {
+        if (!b.def.glows || b.dead) continue;
+        const d = Math.hypot(b.pos.x - ctx.player.pos.x, b.pos.z - ctx.player.pos.z) - (b.tamed ? 20 : 0);
+        if (d < bestD) {
+          bestD = d;
+          best = b;
+        }
+      }
+    }
+    const want = best ? (best.tamed ? 60 : 22) * ctx.env.dark : 0;
+    this.glow.intensity += (want - this.glow.intensity) * Math.min(1, dt * 3);
+    if (best) this.glow.position.set(best.pos.x, best.pos.y + 1.4, best.pos.z);
   }
 
   /** いちばん近い虫を返す。距離は「体の表面まで」で測る（大きな虫でも同じ感覚で近づける） */
@@ -65,5 +89,14 @@ export class Bugs {
         b.pos.z += dz * push * wb;
       }
     }
+    // 小人をおそっている敵がいたら、近くの仲間が自分から助けに入る
+    for (const h of this.list) {
+      if (!h.def.hostile || h.dead || h.state !== 'chase' || h.alt > 3) continue;
+      for (const b of this.list) {
+        if (!b.tamed || b.mounted || b.foe || !b.def.combat || b.order === 'stay') continue;
+        if (Math.hypot(b.pos.x - h.pos.x, b.pos.z - h.pos.z) < 18) b.foe = h;
+      }
+    }
+    this.updateGlow(dt, ctx);
   }
 }
