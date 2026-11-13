@@ -12,7 +12,8 @@ export class Input {
     this.pressed = new Set(); // このフレームで押されたキー（マウスの左クリックは 'Mouse0'）
     this.lookDX = 0;
     this.lookDY = 0;
-    this.wheel = 0;
+    this.wheel = 0; // ホイール（道具の切りかえ）
+    this.zoom = 0; // Ctrl+ホイール（視点の遠近）
     this.locked = false; // マウスを画面内に固定できているか
     this.lockEverWorked = false;
     this.dragMode = false; // 固定できない環境では、ドラッグで視点を回す
@@ -82,7 +83,9 @@ export class Input {
     window.addEventListener('mouseup', () => (this.dragging = false));
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      this.wheel += Math.sign(e.deltaY);
+      // 普通のホイールは道具の切りかえ。Ctrl を押しながらだと、視点の遠近
+      if (e.ctrlKey) this.zoom += Math.sign(e.deltaY);
+      else this.wheel += Math.sign(e.deltaY);
     }, { passive: false });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }
@@ -248,5 +251,6 @@ export class Input {
     this.lookDX = 0;
     this.lookDY = 0;
     this.wheel = 0;
+    this.zoom = 0;
   }
 }

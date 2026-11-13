@@ -40,7 +40,8 @@ export class CameraRig {
       }
     }
     this.pitch = clamp(this.pitch, -0.3, 1.35);
-    if (input.wheel) this.distTarget = clamp(this.distTarget * (1 + input.wheel * 0.12), 3, 16);
+    const zoom = input.zoom + (input.wasPressed('BracketRight') ? 1 : 0) - (input.wasPressed('BracketLeft') ? 1 : 0);
+    if (zoom) this.distTarget = clamp(this.distTarget * (1 + zoom * 0.12), 3, 16);
     this.distScale = damp(this.distScale, distScale, 4, dt); // 大きな虫に乗ったときは、少し引いて映す
     this.dist = damp(this.dist, this.distTarget * this.distScale, 10, dt);
 

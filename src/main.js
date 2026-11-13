@@ -13,6 +13,7 @@ import { Environment } from './env.js';
 import { Inventory } from './inventory.js';
 import { Bugs } from './bugs/index.js';
 import { getTamingMethod } from './taming/index.js';
+import { ATTACKS } from './attacks.js';
 import { Hud } from './hud.js';
 import { Sfx } from './audio.js';
 
@@ -71,6 +72,7 @@ function boot() {
     hintedFled: false,
     shownEquipped: null,
     saveTimer: 0, // 次の自動保存までの時間
+    lastDepleted: -99, // 木の枝がなくなったと知らせた時刻
     noSave: false, // 記録を消した直後など、保存してはいけないとき
     loaded: false, // 前回の記録から始めたか
   };
@@ -106,7 +108,7 @@ function boot() {
       }
       (Array.isArray(data.bugs) ? data.bugs : []).forEach((rec, i) => {
         const b = bugs.list[i];
-        if (!b || !rec || rec.id !== b.typeId || b.def.hostile) return;
+        if (!b || !rec || rec.id !== b.typeId) return;
         if (rec.tamed === true) {
           b.tamed = true;
           b.trust = 1;
@@ -290,7 +292,7 @@ function boot() {
       return `大きな木の根元にいる${name}を、道具で気絶させよう（Qキーか左クリック）`;
     }
     if (tough.some((b) => b.tamed) && !state.everFlew) return 'カブトムシに乗って、Spaceキーを押しつづけると空を飛べる';
-    return '自由に探検しよう。Bキーで建築、Cキーで道具作り。アリとカマキリには気をつけて';
+    return '自由に探検しよう。Bキーで建築、Cキーで道具作り。石や缶には、押しつづけるとよじ登れる。野生の虫の気性は、虫ごとにちがう';
   }
 
   // ---- 虫の名札と目印を、画面上の位置に合わせる ----
@@ -327,7 +329,7 @@ function boot() {
       } else if (b.dead) {
         // 倒された敵には何も出さない
       } else {
-        const noticed = b.trust > 0 || b.stun > 0 || b.isAsleep || b.trapTimer > 0 || !!b.def.hostile;
+        const noticed = b.trust > 0 || b.stun > 0 || b.isAsleep || b.trapTimer > 0 || b.isEnemy || b.hp < b.def.hp;
         if (onScreen && dPlayer < (noticed ? 26 : 9)) view.mode = 'full';
         else if (state.markers && onScreen && dPlayer < WILD_PIN_RANGE) view.mode = 'pin';
       }
@@ -433,6 +435,12 @@ function boot() {
         hud.toast('木の実を食べた（体力が回復）', 'good');
       } else hud.toast('木の実を持っていない');
     }
+    // ホイール：道具を持ちかえる（建築中は、建てる物を選ぶ）
+    if (input.wheel && !hud.craftOpen && !player.isMounted) {
+      const dir = Math.sign(input.wheel);
+      if (builder.active) builder.select((builder.index + dir + PIECE_ORDER.length) % PIECE_ORDER.length);
+      else tools.cycle(dir, inventory);
+    }
     if (builder.active) {
       if (input.wasPressed('KeyZ')) builder.rotate(1);
       if (input.wasPressed('KeyX')) builder.rotate(-1);
@@ -455,11 +463,17 @@ function boot() {
         sfx.play('ram');
       } else if (ev === 'guarded') {
         sfx.play('hit');
+      } else if (ev === 'climb') {
+        sfx.play('ride');
+        if (!state.hintedClimb) {
+          state.hintedClimb = true;
+          hud.toast('よじ登っている。上に乗れる（降りるときは、ふちから歩き出す）');
+        }
       } else if (ev === 'down') {
         // たおれたら、寝床（なければ最初の場所）で目をさます。持ち物や仲間はそのまま
         const bed = [...builder.placed].reverse().find((it) => it.id === 'bed');
         player.reviveAt(bed ? bed.x + 1.3 : 0, bed ? bed.z : 0);
-        for (const b of bugs.list) if (b.def.hostile && b.state === 'chase') b.state = 'return';
+        for (const b of bugs.list) if (b.isEnemy && b.state === 'chase') b.state = 'return';
         rig.focus.copy(player.pos);
         sfx.play('ko');
         hud.toast(bed ? 'たおれてしまった… 寝床で目をさました' : 'たおれてしまった… 最初の場所で目をさました（寝床を建てると、そこで目をさます）');
@@ -487,6 +501,12 @@ function boot() {
 
     for (const ev of harvest.events) {
       if (ev.type === 'thud') sfx.play('hit');
+      else if (ev.type === 'depleted') {
+        if (state.time - state.lastDepleted > 4) {
+          state.lastDepleted = state.time;
+          hud.toast('この木には、もう取れる枝がない。しばらくすると、また落ちてくる');
+        }
+      }
       else if (ev.type === 'gain') sfx.play('pickup');
       else if (ev.type === 'felled') {
         sfx.play('ko');
@@ -505,6 +525,8 @@ function boot() {
         sfx.play(ev.type);
       } else if (ev.type === 'horn') {
         sfx.play('swing');
+      } else if (ev.type === 'cycled') {
+        hud.toast(ev.id ? `${ITEMS[ev.id].name}を持った` : '素手にした');
       } else if (ev.type === 'placed') {
         sfx.play('order');
         hud.toast(`${ITEMS[ev.id].name}をしかけた。はなれて待とう（Eキーで拾い直せる）`);
@@ -536,12 +558,12 @@ function boot() {
         } else if (ev === 'aggro') {
           if (!state.hintedAggro) {
             state.hintedAggro = true;
-            hud.toast(`${b.def.name}に見つかった！ 道具や虫の攻撃で倒すか、走って逃げよう`);
+            hud.toast(`${b.def.name}に見つかった！ 倒すか、走って逃げよう（気絶させれば、仲間にもできる）`);
           }
         } else if (ev === 'defeated') {
           sfx.play('ko');
           hud.toast(`${b.def.name}を倒した`, 'good');
-          const drop = b.def.hostile.drop;
+          const drop = b.def.drop;
           if (drop && world.isFree(b.pos.x, b.pos.z, 0.3)) pickups.drop(drop, b.pos.x, b.pos.z);
         } else if (ev === 'trapped') {
           sfx.play('tame');
@@ -568,6 +590,9 @@ function boot() {
         } else if (ev === 'knockedOut') {
           sfx.play('ko');
           hud.toast(`${b.def.name}が気絶した。眠っているうちに${ITEMS[b.def.taming.food].name}をあげよう`, 'good');
+        } else if (ev === 'sleepRefreshed') {
+          sfx.play('puff');
+          hud.toast(`${b.def.name}の眠りがふかくなった（気絶している時間が元にもどった）`, 'good');
         } else if (ev === 'woke') {
           hud.toast(`${b.def.name}が目をさました`);
         } else if (ev === 'cling') {
@@ -591,7 +616,7 @@ function boot() {
       const fz = -Math.cos(rig.yaw);
       let best = 26;
       for (const b of bugs.list) {
-        if (!b.def.hostile || b.dead || b.alt > 3) continue;
+        if (!b.isEnemy || b.alt > 3) continue;
         const dx = b.pos.x - player.pos.x;
         const dz = b.pos.z - player.pos.z;
         const d = Math.hypot(dx, dz);
@@ -638,7 +663,7 @@ function boot() {
 
     // 近くの仲間と、近くの野生の虫は、別々に探す（両方がそばにいても、どちらにも操作できるように）
     const nearFriend = bugs.nearest(player.pos, BUG_REACH, (b) => b.tamed && b !== player.mount);
-    const nearStranger = bugs.nearest(player.pos, BUG_REACH + 3.2, (b) => !b.tamed && !b.def.hostile && Math.abs(b.pos.y - player.pos.y) < 4 && (b.def.taming.method === 'patience' || Math.hypot(b.pos.x - player.pos.x, b.pos.z - player.pos.z) - b.def.radius < BUG_REACH)); // 高く飛んでいるときは、真下の虫は対象にしない
+    const nearStranger = bugs.nearest(player.pos, BUG_REACH + 3.2, (b) => !b.tamed && Math.abs(b.pos.y - player.pos.y) < 4 && (b.def.taming.method === 'patience' || Math.hypot(b.pos.x - player.pos.x, b.pos.z - player.pos.z) - b.def.radius < BUG_REACH)); // 高く飛んでいるときは、真下の虫は対象にしない
     let nearWild = null;
     if (player.isMounted) {
       const mount = player.mount;
@@ -647,7 +672,7 @@ function boot() {
         prompts.push({ keyLabel: 'W S A D', text: '幹を歩く' });
         prompts.push({ keyLabel: 'Space', text: '飛び立つ' });
       } else {
-        if (mount.alt > 0.6) {
+        if (mount.alt > 0.6 && !mount.onSurface) {
           state.everFlew = true;
           prompts.push({ hint: '地面に降りると、Rキーで降りられる' });
         } else {
@@ -742,7 +767,7 @@ function boot() {
       hud.toast(env.raining ? '雨が降ってきた。アリは巣にこもり、キノコが早く生える' : '雨が上がった');
     }
     // まわりの草を見えなくする半径。高く飛んでいるときは、真下の草を消さない
-    const heroR = mount ? THREE.MathUtils.lerp(-2.2, mount.def.heroRadius, Math.max(0, 1 - mount.alt / 8)) : 2.4;
+    const heroR = mount ? THREE.MathUtils.lerp(-2.2, mount.def.heroRadius, Math.max(0, 1 - (mount.onSurface ? 0 : mount.alt) / 8)) : 2.4;
     world.update(dt, state.visualTime, focus, camera, rig.viewDist, heroR);
     camera.updateMatrixWorld();
     updateLabels();
@@ -779,7 +804,7 @@ function boot() {
   requestAnimationFrame(frame);
 
   // 動作確認用（開発時にブラウザのコンソールや自動テストから中を見るための窓口）
-  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, applyQuality, run, step, renderer, scene, camera, save, collectSave, env };
+  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, applyQuality, run, step, renderer, scene, camera, save, collectSave, env, ctx, attacks: ATTACKS };
 }
 
 boot();

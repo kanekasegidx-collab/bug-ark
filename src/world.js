@@ -342,7 +342,12 @@ function makeCan() {
   const colliders = [];
   const ax = Math.cos(c.angle);
   const az = -Math.sin(c.angle);
-  for (const tt of [-7.2, -2.4, 2.4, 7.2]) colliders.push({ x: c.x + ax * tt, z: c.z + az * tt, r: c.r * 0.97 });
+  for (const tt of [-7.2, -2.4, 2.4, 7.2]) {
+    const cx = c.x + ax * tt;
+    const cz = c.z + az * tt;
+    // 缶の上に乗れる：円のまんなかが頂上で、ふちに向かってなだらかに下がる（細長い缶の背が、ほぼ平らに続くよう指数を大きくする）
+    colliders.push({ x: cx, z: cz, r: c.r * 0.97, base: heightAt(cx, cz), top: heightAt(cx, cz) + 2 * c.r - 0.7, pow: 4, climbable: true });
+  }
   return { mesh: holder, colliders };
 }
 
@@ -519,8 +524,51 @@ export function createWorld(scene) {
     m.castShadow = true;
     m.receiveShadow = true;
     scene.add(m);
-    colliders.push({ x, z, r: s * 0.9 });
+    // 石の上に乗れる：見た目の石の頂上の高さを、当たり判定にも使う
+    m.updateMatrixWorld();
+    const topY = new THREE.Box3().setFromObject(m).max.y;
+    const base = heightAt(x, z);
+    colliders.push({ x, z, r: s * 0.9, base, top: Math.max(base + 0.4, topY - 0.12), pow: 2.5, climbable: true });
   }
+
+  // ---- 石や缶の上面（乗れる場所）----
+  // 乗れる物は、円の中心が頂上、ふちが地面の高さになる、ふくらんだ形として扱う
+  const surf = (c, d) => c.base + (c.top - c.base) * (1 - Math.pow(Math.min(1, d / c.r), c.pow));
+  /** (x,z) にある、乗れる物の上面の高さ（なければ -Infinity） */
+  const surfaceTop = (x, z) => {
+    let best = -Infinity;
+    for (const c of colliders) {
+      if (c.top === undefined) continue;
+      const d = Math.hypot(x - c.x, z - c.z);
+      if (d < c.r) best = Math.max(best, surf(c, d));
+    }
+    return best;
+  };
+  /** 足の高さ y の人が (x,z) に立ったときの、足元の高さ。上面より十分上にいるときだけ、上面に乗る */
+  const floorAt = (x, z, y) => {
+    const g = heightAt(x, z);
+    const s = surfaceTop(x, z);
+    return s > g && y >= s - 0.6 ? s : g;
+  };
+  /**
+   * 乗れる物に向かって押しつけているとき、よじ登れる場所を返す（なければ null）。
+   * (dirX,dirZ) は進もうとしている向き。足の高さ footY から、頂上まで届く物だけが対象。
+   */
+  const climbSpot = (pos, radius, dirX, dirZ, footY) => {
+    for (const c of colliders) {
+      if (!c.climbable || c.top - footY > 15) continue;
+      const dx = c.x - pos.x;
+      const dz = c.z - pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > c.r + radius + 0.25 || d < 1e-3 || footY >= c.top - 0.3) continue;
+      if ((dx * dirX + dz * dirZ) / d < 0.4) continue;
+      const k = (c.r * 0.5) / d;
+      const x = c.x - dx * k;
+      const z = c.z - dz * k;
+      return { x, z, y: surfaceTop(x, z), height: c.top - footY };
+    }
+    return null;
+  };
 
   const inPuddle = (x, z, margin = 0) => Math.hypot(x - p.x, z - p.z) < 10.5 + margin;
   const isFree = (x, z, margin = 0) => {
@@ -697,6 +745,9 @@ export function createWorld(scene) {
     heightAt,
     isFree,
     inPuddle,
+    surfaceTop,
+    floorAt,
+    climbSpot,
     /** 水たまりの水に足がつかっているか（低い地面でも、水たまりの外なら水はない） */
     inWater: (x, z) => inPuddle(x, z, 4) && heightAt(x, z) < p.waterY - 0.05,
     findSpot,
@@ -708,7 +759,7 @@ export function createWorld(scene) {
     mushrooms,
     tree: WORLD.tree,
     /** 円の当たり判定：めり込んでいたら外へ押し出す */
-    resolve(pos, radius, minR = 0) {
+    resolve(pos, radius, minR = 0, footY = pos.y) {
       for (const c of colliders) {
         if (c.r < minR) continue; // 高く飛んでいるときは、小さな障害物の上を通りこせる
         const dx = pos.x - c.x;
@@ -717,6 +768,11 @@ export function createWorld(scene) {
         const d2 = dx * dx + dz * dz;
         if (d2 < min * min && d2 > 1e-8) {
           const d = Math.sqrt(d2);
+          if (c.top !== undefined) {
+            // 乗れる物：足が頂上より上なら飛びこえられる。上面に乗っているときは、押し出さない
+            if (footY >= c.top - 0.3) continue;
+            if (d < c.r && footY >= surf(c, d) - 0.6) continue;
+          }
           pos.x = c.x + (dx / d) * min;
           pos.z = c.z + (dz / d) * min;
         }

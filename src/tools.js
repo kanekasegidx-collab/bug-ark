@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { itemGeometry } from './items.js';
 import { lowPolyMaterial } from './util.js';
 import { getTamingMethod } from './taming/index.js';
+import { HIT_DAMAGE } from './attacks.js';
 
 /**
  * 道具の一覧。数字キーで選び、Qキーか左クリックで使う。
@@ -16,9 +17,7 @@ export const TOOLS = {
   trap: { key: 'Digit4', keyLabel: '4', kind: 'place', verb: 'しかける' },
 };
 export const TOOL_ORDER = ['pebble', 'stick', 'sporeBag', 'trap'];
-/** 敵に当てたときのダメージ（punch＝素手、horn＝カブトムシのツノ、roll＝ダンゴムシの転がり） */
-export const HIT_DAMAGE = { punch: 1, stick: 2, pebble: 2, sporeBag: 0, horn: 4, roll: 3 };
-const SPORE_SLEEP_SECONDS = 6; // 眠りの煙で、敵が動けなくなる時間
+export { HIT_DAMAGE }; // 攻撃ごとのダメージは src/attacks.js にある
 /** 何も持っていないときは、素手で殴る（棒より弱く、届く距離も短い） */
 export const PUNCH = { kind: 'melee', verb: '殴る', power: 1, reach: 1.5 };
 
@@ -44,6 +43,14 @@ export class Tools {
     this.events = []; // 画面側に伝えたい出来事
   }
 
+  /** ホイールで、手に持つ物を順に切りかえる（素手 → 持っている道具 → … → 素手）。dir は +1 か -1 */
+  cycle(dir, inventory) {
+    const slots = [null, ...TOOL_ORDER.filter((id) => inventory.count(id) > 0)];
+    const i = Math.max(0, slots.indexOf(this.equipped));
+    this.equipped = slots[(i + dir + slots.length) % slots.length];
+    this.events.push({ type: 'cycled', id: this.equipped });
+  }
+
   /** 道具を選ぶ。同じものをもう一度選ぶと、しまう。 */
   select(id, inventory) {
     if (this.equipped === id) this.equipped = null;
@@ -52,12 +59,12 @@ export class Tools {
   }
 
   /** ねらえる虫を探す（まだ仲間でなく、起きていて、正面の近くにいるもの） */
-  findAim(ctx, fx, fz) {
+  findAim(ctx, fx, fz, toolId) {
     const pl = ctx.player;
     let best = null;
     let bestScore = AIM_ANGLE;
     for (const b of ctx.bugs.list) {
-      if (b.tamed || b.dead || (b.isAsleep && !b.def.hostile)) continue;
+      if (b.tamed || b.dead || (b.isAsleep && toolId !== 'sporeBag')) continue; // 眠っている虫には、胞子袋（眠りを長引かせる）だけをねらう
       const dx = b.pos.x - pl.pos.x;
       const dz = b.pos.z - pl.pos.z;
       const d = Math.hypot(dx, dz);
@@ -151,7 +158,7 @@ export class Tools {
     this.cooldown = 0.45;
     ctx.inventory.remove(id, 1);
     if (ctx.inventory.count(id) <= 0) this.equipped = null;
-    const aim = this.findAim(ctx, fx, fz);
+    const aim = this.findAim(ctx, fx, fz, id);
     const start = new THREE.Vector3(pl.pos.x, pl.pos.y + 1.0, pl.pos.z);
     const vel = new THREE.Vector3();
     if (aim) {
@@ -177,7 +184,7 @@ export class Tools {
     this.events.push({ type: 'throw', id });
   }
 
-  /** 乗っている虫の攻撃（ツノでつき上げる、など）。虫ごとの設定は bugTypes.js の attack にある。 */
+  /** 乗っている虫の攻撃（ツノでつき上げる・鎌・牙など）。虫ごとの設定は bugTypes.js の attack にある。 */
   mountAttack(ctx) {
     const bug = ctx.player.mount;
     const atk = bug && bug.def.attack;
@@ -185,7 +192,6 @@ export class Tools {
     this.cooldown = atk.cooldown;
     bug.attackT = 1; // 攻撃の動きを始める
     this.events.push({ type: 'horn' });
-    if (bug.alt > 1.5) return; // 高く飛んでいるときは、地上のものには届かない
     const fx = Math.sin(bug.yaw);
     const fz = Math.cos(bug.yaw);
     const reach = bug.def.radius + atk.reach;
@@ -196,11 +202,13 @@ export class Tools {
       const dz = b.pos.z - bug.pos.z;
       const d = Math.hypot(dx, dz);
       if (d > reach + b.def.radius || d < 1e-3 || (dx * fx + dz * fz) / d < 0.3) continue;
+      // 高さがはなれすぎている相手（空高く飛んでいるとき、地上の相手）には届かない
+      if (Math.abs(b.pos.y + b.def.hitHeight - (bug.pos.y + bug.def.hitHeight)) > 2.6 + b.def.radius * 0.5) continue;
       this.applyHit(b, atk.id, ctx);
       this.shove(b, dx / d, dz / d, 1.6);
       hitAny = true;
     }
-    if (!hitAny) this.harvest.strike(bug.pos.x, bug.pos.z, fx, fz, reach, atk.power, ctx);
+    if (!hitAny && bug.alt < 1.5) this.harvest.strike(bug.pos.x, bug.pos.z, fx, fz, reach, atk.power, ctx);
   }
 
   /** 転がっている虫が、何かにぶつかったときの攻撃 */
@@ -238,14 +246,15 @@ export class Tools {
     }
   }
 
+  /**
+   * 虫に攻撃が当たる。先に「気絶・おどろき・逃げる」などの反応（飼いならし方式ごと）を決めてから、ダメージを与える。
+   * この順番なので、気絶させた一撃では、倒してしまわない。
+   */
   applyHit(bug, toolId, ctx) {
-    if (bug.def.hostile) {
-      // 敵にはダメージ。胞子袋は、しばらく動けなくする
-      const from = ctx.player.mount || ctx.player;
-      bug.takeDamage(HIT_DAMAGE[toolId] ?? 1, from.pos.x, from.pos.z, toolId === 'sporeBag' ? SPORE_SLEEP_SECONDS : 0);
-    } else {
-      getTamingMethod(bug.def).onHit(bug, toolId, ctx);
-    }
+    const from = ctx.player.mount || ctx.player;
+    const wasAsleep = bug.isAsleep;
+    getTamingMethod(bug.def).onHit(bug, toolId, ctx);
+    bug.takeDamage(HIT_DAMAGE[toolId] ?? 1, from.pos.x, from.pos.z, !wasAsleep && bug.isAsleep);
     this.events.push({ type: 'hit', bug, id: toolId });
   }
 
@@ -256,6 +265,7 @@ export class Tools {
       // 胞子袋：その場に煙が広がり、範囲内の虫すべてに効く
       for (const b of ctx.bugs.list) {
         if (b.tamed || b.dead) continue;
+        if (Math.abs(b.pos.y + b.def.hitHeight - shot.pos.y) > burst + 1.5) continue; // 煙は、高く飛んでいる虫には届かない
         if (Math.hypot(b.pos.x - shot.pos.x, b.pos.z - shot.pos.z) < burst + b.def.radius) this.applyHit(b, shot.id, ctx);
       }
       this.addPuff(shot.pos, burst);

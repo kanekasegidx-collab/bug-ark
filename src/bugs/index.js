@@ -89,9 +89,22 @@ export class Bugs {
         b.pos.z += dz * push * wb;
       }
     }
+    // 1匹が怒ると、まわりの同じ種類の虫も怒って集まる（アリ・スズメバチ）
+    for (const a of this.list) {
+      if (!a.alarm) continue;
+      a.alarm = false;
+      const range = a.def.hostile.alert;
+      for (const b of this.list) {
+        if (b === a || b.typeId !== a.typeId || b.dead || b.tamed || b.isAsleep || b.state === 'chase') continue;
+        if (Math.hypot(b.pos.x - a.pos.x, b.pos.z - a.pos.z) < range) {
+          b.state = 'chase';
+          b.events.push('aggro');
+        }
+      }
+    }
     // 小人をおそっている敵がいたら、近くの仲間が自分から助けに入る
     for (const h of this.list) {
-      if (!h.def.hostile || h.dead || h.state !== 'chase' || h.alt > 3) continue;
+      if (!h.isEnemy || h.state !== 'chase' || h.alt > 3) continue;
       for (const b of this.list) {
         if (!b.tamed || b.mounted || b.foe || !b.def.combat || b.order === 'stay') continue;
         if (Math.hypot(b.pos.x - h.pos.x, b.pos.z - h.pos.z) < 18) b.foe = h;

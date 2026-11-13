@@ -102,6 +102,8 @@ export class Player {
     this.knockZ = 0;
     this.swingT = 0; // 道具をふる動きの残り時間
     this.tiltQ = null; // 木につかまった虫に乗っているときの、体の傾き
+    this.mantle = null; // 石や缶によじ登っている途中の動き
+    this.pushT = 0; // 乗れる物に向かって押しつづけている時間
     this.maxHp = 100; // 体力の上限
     this.hp = 100;
     this.dead = false; // 体力がなくなって、たおれたか
@@ -158,6 +160,7 @@ export class Player {
     this.pos.set(x, this.world.heightAt(x, z), z);
     this.world.resolve(this.pos, RADIUS);
     this.pos.y = this.world.heightAt(this.pos.x, this.pos.z);
+    this.mantle = null;
     this.hp = this.maxHp;
     this.dead = false;
     this.velY = 0;
@@ -186,9 +189,10 @@ export class Player {
     this.tiltQ = null;
     // 虫の右側に降りる
     const off = bug.def.radius + 0.5;
-    this.pos.set(bug.pos.x + Math.cos(bug.yaw) * off, 0, bug.pos.z - Math.sin(bug.yaw) * off);
+    this.pos.set(bug.pos.x + Math.cos(bug.yaw) * off, bug.pos.y, bug.pos.z - Math.sin(bug.yaw) * off);
     this.world.resolve(this.pos, RADIUS);
-    this.pos.y = this.world.heightAt(this.pos.x, this.pos.z);
+    // 虫が石や缶の上にいたなら、その上に降りる
+    this.pos.y = this.world.floorAt(this.pos.x, this.pos.z, bug.pos.y);
     this.hSpeed = 0;
   }
 
@@ -211,7 +215,8 @@ export class Player {
 
     if (this.mount) {
       const bug = this.mount;
-      bug.drive(dt, dx, dz, len > 0, input);
+      this.mantle = null;
+      bug.drive(dt, dx, dz, len > 0, input); // drive の最後で虫の高さまで更新するので、座る位置が1コマおくれない
       // 座る位置。転がっているときは、玉の上に立って走る
       const fwd = bug.def.seatForward || 0;
       const standH = bug.def.ability && bug.def.ability.standHeight;
@@ -230,6 +235,27 @@ export class Player {
       return;
     }
 
+    // 石や缶によじ登っている途中：決まった動きで、頂上まで体を持ち上げる
+    if (this.mantle) {
+      const m = this.mantle;
+      m.t += dt;
+      const k = Math.min(1, m.t / m.dur);
+      const e = k * k * (3 - 2 * k);
+      this.pos.x = m.x0 + (m.x1 - m.x0) * e;
+      this.pos.z = m.z0 + (m.z1 - m.z0) * e;
+      // 先に上へ上がってから、前に乗り出す
+      this.pos.y = m.y0 + (m.y1 - m.y0) * Math.min(1, e * 1.5);
+      this.velY = 0;
+      this.hSpeed = 0;
+      if (k >= 1) {
+        this.mantle = null;
+        this.onGround = true;
+        this.landed = true;
+      }
+      this.animate(dt, 'air');
+      return;
+    }
+
     let target = len > 0 ? (input.down('ShiftLeft') || input.down('ShiftRight') ? RUN_SPEED : WALK_SPEED) : 0;
     const wading = world.inWater(this.pos.x, this.pos.z);
     if (wading) target *= 0.6;
@@ -244,6 +270,16 @@ export class Player {
     this.knockX = damp(this.knockX, 0, 3.5, dt);
     this.knockZ = damp(this.knockZ, 0, 3.5, dt);
     world.resolve(this.pos, RADIUS);
+    // 乗れる物に向かって押しつづけると、よじ登る（高いものほど、時間がかかる）
+    const spot = len > 0 && this.onGround ? world.climbSpot(this.pos, RADIUS, dx, dz, this.pos.y) : null;
+    if (spot) {
+      this.pushT += dt;
+      if (this.pushT > 0.22) {
+        this.pushT = 0;
+        this.mantle = { t: 0, dur: 0.35 + spot.height * 0.09, x0: this.pos.x, y0: this.pos.y, z0: this.pos.z, x1: spot.x, y1: spot.y, z1: spot.z };
+        this.events.push('climb');
+      }
+    } else this.pushT = 0;
     for (const b of bugs) {
       if (b.dead) continue;
       const ox = this.pos.x - b.pos.x;
@@ -256,7 +292,8 @@ export class Player {
       }
     }
 
-    const ground = world.heightAt(this.pos.x, this.pos.z);
+    const ground = world.floorAt(this.pos.x, this.pos.z, this.pos.y);
+    if (this.onGround && ground < this.pos.y - 0.9) this.onGround = false; // 石や缶のふちから外へ出たら、落ちる
     if (this.onGround && input.wasPressed('Space')) {
       this.velY = JUMP_SPEED;
       this.onGround = false;

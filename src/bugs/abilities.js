@@ -22,6 +22,7 @@ export const ABILITIES = {
 
   /** カブトムシ：はばたいて飛ぶ。キーを押している間は上がり、離すとゆっくり降りる。Shiftで急いで降りる。 */
   fly: {
+    airborne: true, // 空中にいられる（落ちるかどうかは、control が決める）
     keyLabel: 'Space',
     text: '飛ぶ（押している間、上がる。Shiftで急いで降りる）',
     control(bug, dt, input) {
@@ -39,6 +40,7 @@ export const ABILITIES = {
 
   /** バッタ：大ジャンプ。草むらも石もひとっとびで越える。 */
   leap: {
+    airborne: true, // 空中にいられる（落ちるかどうかは、control が決める）
     keyLabel: 'Space',
     text: '大ジャンプ',
     control(bug, dt, input) {
@@ -58,6 +60,7 @@ export const ABILITIES = {
 
   /** チョウ：ひらひら飛ぶ。キーをはなしても落ちず、その高さにとどまる。 */
   hover: {
+    airborne: true, // 空中にいられる（落ちるかどうかは、control が決める）
     keyLabel: 'Space',
     text: 'ひらひら飛ぶ（Spaceで上がる・Shiftで下がる。はなしても落ちない）',
     control(bug, dt, input) {

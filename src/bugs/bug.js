@@ -50,8 +50,11 @@ export class Bug {
     this.calming = false; // 小人がじっと待っていて、警戒をといている途中か
     this.fleeFrom = { x: 0, z: 0 };
 
-    // 敵だけが使う情報
-    this.hp = this.def.hostile ? this.def.hostile.hp : 0; // 体力
+    // 戦いに使う情報（すべての虫が体力を持つ。野生のうちに倒されると、しばらくして、すみかにまた出てくる）
+    this.hp = this.def.hp; // 体力
+    this.angryT = 0; // 反撃する虫（retaliate）が、怒っている残り時間
+    this.alarm = false; // 仲間を呼んだか（アリやスズメバチは、1匹が怒ると、まわりの仲間も怒る）
+    this.onSurface = false; // 石や缶の上に乗っているか
     this.dead = false; // 倒されて、いなくなっているか
     this.respawnT = 0; // また出てくるまでの残り時間
     this.biteCooldown = 0;
@@ -90,6 +93,11 @@ export class Bug {
     this.model.group.position.copy(this.pos);
     this.model.group.rotation.y = this.yaw;
     scene.add(this.model.group);
+  }
+
+  /** いま、小人と戦う気でいる野生の虫か（襲ってくる気性の虫、または、たたかれて怒っている虫） */
+  get isEnemy() {
+    return !this.tamed && !this.dead && !!(this.def.hostile || this.angryT > 0);
   }
 
   get isCurled() {
@@ -134,14 +142,6 @@ export class Bug {
     this.events.push('startled');
   }
 
-  /** 怒って小人に突進する（突進する虫だけ） */
-  provoke() {
-    if (!this.def.chargesWhenHit || this.tamed) return;
-    this.state = 'charge';
-    this.timer = 2.8;
-    this.events.push('angry');
-  }
-
   /** (fromX, fromZ) から遠ざかるように、すばやく逃げる（逃げる虫だけ） */
   flee(fromX, fromZ) {
     if (!this.def.flees || this.tamed) return;
@@ -153,11 +153,17 @@ export class Bug {
     this.lure = null;
   }
 
-  /** 敵がダメージを受ける。sleep を渡すと、その秒数だけ動けなくなる */
-  takeDamage(amount, fromX, fromZ, sleep = 0) {
-    if (!this.def.hostile || this.dead) return;
+  /**
+   * 野生の虫がダメージを受ける。
+   *   気絶させた一撃（nonLethal）では、体力が1より下がらない。そのあとの攻撃は、倒せてしまう
+   *   丸まっている間は、ダメージが半分
+   *   襲ってくる気性の虫・反撃する虫は、攻撃した相手に向かってくる。こわがりな虫は、逃げる
+   */
+  takeDamage(amount, fromX, fromZ, nonLethal = false) {
+    if (this.dead || this.tamed) return;
+    if (this.state === 'curl' || this.curl > 0.5) amount *= 0.5;
     this.hp -= amount;
-    if (sleep > 0) this.sleepTimer = Math.max(this.sleepTimer, sleep);
+    if (nonLethal) this.hp = Math.max(this.hp, 1); // 気絶させた一撃では、倒してしまわない
     // 攻撃された向きに、少しのけぞる
     const dx = this.pos.x - fromX;
     const dz = this.pos.z - fromZ;
@@ -165,26 +171,48 @@ export class Bug {
     this.pos.x += (dx / d) * 0.9;
     this.pos.z += (dz / d) * 0.9;
     this.world.resolve(this.pos, this.def.radius * 0.85);
-    this.state = 'chase'; // 攻撃されたら、かならず向かってくる
-    this.biteCooldown = Math.max(this.biteCooldown, 0.5);
+    if (this.hp > 0 && !this.isAsleep) {
+      const cfg = this.def.hostile || this.def.retaliate;
+      if (cfg) {
+        if (this.state !== 'chase') this.events.push('aggro');
+        this.state = 'chase'; // 攻撃されたら、かならず向かってくる
+        this.biteCooldown = Math.max(this.biteCooldown, 0.5);
+        if (this.def.retaliate && !this.def.hostile) {
+          if (this.angryT <= 0) {
+            this.home.x = this.pos.x; // 反撃を始めた場所を、新しい縄張りにする（追いかけすぎて、すぐ帰ってしまわないように）
+            this.home.z = this.pos.z;
+          }
+          this.angryT = this.def.retaliate.seconds;
+        }
+        if (cfg.alert) this.alarm = true;
+      } else if (this.def.flees) {
+        this.flee(fromX, fromZ);
+      }
+    }
     if (this.hp <= 0) {
       this.dead = true;
-      this.respawnT = this.def.hostile.respawn;
+      this.respawnT = this.def.respawn;
       this.model.group.visible = false;
+      this.foe = null;
+      this.releaseTrap();
       this.events.push('defeated');
     } else {
       this.events.push('hurt');
     }
   }
 
-  /** 敵の動き：小人を見つけると追いかけて、かみつく。遠くまで追うと、あきらめて帰る */
-  updateHostile(dt, ctx) {
-    const h = this.def.hostile;
-    const pl = ctx.player;
-    if (this.sleepTimer > 0) {
-      this.sleepTimer -= dt; // 眠りの煙で動けない
-      return;
+  /** 罠にかかっていたら、罠をはずす（倒されたときなど） */
+  releaseTrap() {
+    this.trapTimer = 0;
+    if (this.trapItem) {
+      this.trapItem.locked = false;
+      this.trapItem = null;
     }
+  }
+
+  /** 敵の動き：小人を見つけると追いかけて、かみつく。遠くまで追うと、あきらめて帰る */
+  updateHostile(dt, ctx, h) {
+    const pl = ctx.player;
     this.biteCooldown = Math.max(0, this.biteCooldown - dt);
     this.pounceCooldown = Math.max(0, this.pounceCooldown - dt);
     const dx = pl.pos.x - this.pos.x;
@@ -203,12 +231,12 @@ export class Bug {
       this.alt = damp(this.alt, wantAlt, this.state === 'chase' ? 2.6 : 1.2, dt);
     }
     if (hiding && this.state !== 'return' && fromHome > 3) this.state = 'return';
-    if (this.state !== 'chase' && this.state !== 'return' && reachable && !hiding && dist < h.aggro) {
+    if (this.state !== 'chase' && this.state !== 'return' && reachable && !hiding && h.aggro > 0 && dist < h.aggro) {
       this.state = 'chase';
       this.events.push('aggro');
     }
     if (this.state === 'chase') {
-      if (!reachable || dist > h.aggro * 1.8 || fromHome > h.leash) {
+      if (!reachable || dist > (h.giveUp ?? h.aggro * 1.8) || fromHome > h.leash) {
         this.state = 'return';
         return;
       }
@@ -287,14 +315,14 @@ export class Bug {
     this.yaw = Math.atan2(n.x, n.z);
     this.cling = null;
     this.alt = takeOff ? Math.max(0, this.pos.y - this.world.heightAt(this.pos.x, this.pos.z)) : 0;
-    this.altVel = takeOff ? 3 : 0;
+    this.altVel = takeOff && this.ability && this.ability.airborne ? 3 : 0; // 飛べない虫は、飛び降りて落ちる
     this.speedNow = 0;
   }
 
   /** 幹につかまっているときの操作：W・Sで上下、A・Dで横、Spaceで飛び立つ */
   driveCling(dt, input) {
     const c = this.cling;
-    const cl = this.def.ability.cling;
+    const cl = this.def.cling;
     if (input.wasPressed('Space')) {
       this.release(true);
       return;
@@ -313,11 +341,35 @@ export class Bug {
     if (this.alt < 0.9) this.release(false); // 根元まで降りたら、地面に立つ
   }
 
+  /** 体の高さを、地面（または乗っている石・缶の上面）に合わせる */
+  syncHeight() {
+    if (this.cling) return;
+    const gy = this.world.heightAt(this.pos.x, this.pos.z);
+    let y = gy + this.alt;
+    this.onSurface = false;
+    const top = this.world.surfaceTop(this.pos.x, this.pos.z);
+    // 上面より上から降りてきたら、上面に乗る（下から入りこんでいたら、そのまま）
+    if (top > gy + 0.05 && y <= top + 0.02 && this.pos.y >= top - 0.6) {
+      y = top;
+      this.alt = top - gy;
+      this.onSurface = true;
+      if (this.altVel < 0) this.altVel = 0;
+    }
+    this.pos.y = y;
+  }
+
   /** 乗っている小人の入力で動く。向きを変えながら前へ進むので、生き物らしい曲がり方になる。 */
   drive(dt, dx, dz, active, input) {
     if (this.cling) {
       this.driveCling(dt, input);
       return;
+    }
+    // 飛べない虫は、浮いていたら（幹から飛び降りたときなど）落ちる
+    const ab = this.ability;
+    if (!(ab && ab.airborne) && this.alt > 0) {
+      this.altVel -= 24 * dt;
+      this.alt = Math.max(0, this.alt + this.altVel * dt);
+      if (this.alt === 0) this.altVel = 0;
     }
     const wading = this.alt < 0.3 && this.world.inWater(this.pos.x, this.pos.z);
     let speed = this.def.mountSpeed;
@@ -343,7 +395,7 @@ export class Bug {
 
     // 大きな木の幹に向かって進むと、幹につかまる（飛んでいればその高さで、歩いていれば少し押しつづけると根元から）
     let pushing = false;
-    if (this.def.ability && this.def.ability.cling && active) {
+    if (this.def.cling && active) {
       const t = this.world.tree;
       const ox = this.pos.x - t.x;
       const oz = this.pos.z - t.z;
@@ -355,6 +407,8 @@ export class Bug {
         this.pushT += dt;
         if (this.alt > 1.2 || this.pushT > 0.4) {
           const y = this.alt > 1.2 ? this.pos.y : this.world.heightAt(this.pos.x, this.pos.z) + 1.8;
+          this.rolling = false;
+          this.rollAngle = 0;
           this.cling = { a: Math.atan2(ox, oz), y, phi: 0 };
           this.altVel = 0;
           this.speedNow = 0;
@@ -365,6 +419,7 @@ export class Bug {
       }
     }
     if (!pushing) this.pushT = 0;
+    this.syncHeight(); // 座っている小人の位置が1コマおくれないよう、ここで高さまで決めておく
   }
 
   moveToward(tx, tz, speed, dt) {
@@ -397,11 +452,19 @@ export class Bug {
   }
 
   updateWild(dt, ctx) {
+    if (this.isAsleep || this.trapTimer > 0) return; // 気絶している間・罠にかかっている間は動かない
     if (this.def.hostile) {
-      this.updateHostile(dt, ctx);
+      this.updateHostile(dt, ctx, this.def.hostile);
       return;
     }
-    if (this.isAsleep || this.trapTimer > 0) return; // 気絶している間・罠にかかっている間は動かない
+    // たたかれて怒っている間は、反撃する（怒りがおさまると、すみかに帰る）
+    const re = this.def.retaliate;
+    if (re && (this.angryT > 0 || this.state === 'chase' || this.state === 'return')) {
+      this.angryT = Math.max(0, this.angryT - dt);
+      if (this.angryT <= 0 && this.state === 'chase') this.state = 'return';
+      this.updateHostile(dt, ctx, re);
+      return;
+    }
     const pl = ctx.player;
     const dx = pl.pos.x - this.pos.x;
     const dz = pl.pos.z - this.pos.z;
@@ -412,23 +475,6 @@ export class Bug {
       if (this.timer <= 0) {
         this.state = 'idle';
         this.timer = 1.2;
-      }
-      return;
-    }
-    if (this.state === 'charge') {
-      // 怒って突進。ぶつかると小人をはじき飛ばす（けがはしない）
-      this.timer -= dt;
-      this.moveToward(pl.pos.x, pl.pos.z, this.def.chargeSpeed, dt);
-      const reach = this.def.radius + 0.75;
-      if (!pl.isMounted && d < reach && pl.pos.y - this.pos.y < 2.4) {
-        const k = d > 1e-3 ? 1 / d : 0;
-        pl.knock(dx * k, dz * k, 10);
-        this.events.push('rammed');
-        this.state = 'idle';
-        this.timer = 2.6;
-      } else if (this.timer <= 0 || d > 24 || pl.isMounted) {
-        this.state = 'idle';
-        this.timer = 1.5;
       }
       return;
     }
@@ -577,12 +623,13 @@ export class Bug {
       this.respawnT -= dt;
       if (this.respawnT <= 0) {
         this.dead = false;
-        this.hp = this.def.hostile.hp;
+        this.hp = this.def.hp;
         this.pos.x = this.home.x;
         this.pos.z = this.home.z;
         this.state = 'idle';
         this.timer = 2;
         this.sleepTimer = 0;
+        this.angryT = 0;
         this.model.group.visible = true;
       }
       return;
@@ -595,13 +642,16 @@ export class Bug {
         this.updateWild(dt, ctx);
         getTamingMethod(this.def).update(this, dt, ctx);
       }
-      if (this.def.flutters) {
-        // ひらひら飛ぶ虫：移動するときは浮かび、休むときは地面にとまる
+      const wildFlyer = !this.tamed && !!(this.def.hostile && this.def.hostile.flies); // 空を飛ぶ野生の敵は、高さを自分で決めている
+      if (this.isAsleep) {
+        this.alt = Math.max(0, this.alt - 10 * dt); // 眠っているときは、空を飛ぶ虫も地面に落ちる
+      } else if (this.def.flutters && !wildFlyer) {
+        // ひらひら飛ぶ虫：動いているときは浮かび、止まっているときは地面におりる（仲間も、立ちどまると地面にとまる）
         const fl = this.def.flutters;
-        const want = this.tamed ? (this.order === 'stay' ? 0 : fl.follow) : this.moving ? fl.alt : 0;
+        const want = this.tamed ? (this.order === 'stay' || !this.moving ? 0 : fl.follow) : this.moving ? fl.alt : 0;
         this.alt = damp(this.alt, want, 2.5, dt);
         if (this.alt < 0.02) this.alt = 0;
-      } else if (this.alt > 0 && !(this.def.hostile && this.def.hostile.flies)) {
+      } else if (this.alt > 0 && !wildFlyer) {
         // 乗っていないときに浮いていたら、ゆっくり地面に降りる
         this.altVel = damp(this.altVel, -5, 3, dt);
         this.alt = Math.max(0, this.alt + this.altVel * dt);
@@ -628,14 +678,14 @@ export class Bug {
     }
     const curled = (this.state === 'curl' && !this.tamed) || this.rolling || this.shelled;
     this.curl = damp(this.curl, curled ? 1 : 0, 9, dt);
-    this.fly = damp(this.fly, this.alt > 0.15 && !this.cling ? 1 : 0, 7, dt);
+    this.fly = damp(this.fly, this.alt > 0.15 && !this.cling && !this.onSurface ? 1 : 0, 7, dt);
     this.attackT = Math.max(0, this.attackT - dt / 0.45);
     const g = this.model.group;
     if (this.cling) {
       g.position.copy(this.pos);
       g.quaternion.copy(this.clingQ);
     } else {
-      this.pos.y = this.world.heightAt(this.pos.x, this.pos.z) + this.alt;
+      this.syncHeight();
       g.position.copy(this.pos);
       g.rotation.set(0, this.yaw, 0);
     }
@@ -647,7 +697,7 @@ export class Bug {
       asleep: this.isAsleep,
       fly: this.fly,
       roll: this.rolling ? this.rollAngle : 0,
-      charging: this.state === 'charge' && !this.tamed,
+      charging: this.state === 'chase' && !this.tamed && !!this.def.retaliate,
       attack: Math.sin(Math.PI * (1 - this.attackT)), // 0→1→0 と動く
     });
   }

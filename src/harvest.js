@@ -7,6 +7,8 @@ import { tint, clamp } from './util.js';
 const MUSHROOM_HP = 6; // 倒れるまでに必要な強さの合計（素手は1、棒は2）
 const REGROW_SECONDS = 150; // 倒れたキノコが、また生えてくるまでの時間
 const HITS_PER_ITEM = 2; // この強さぶん殴るごとに、素材が1つ取れる
+const TREE_STOCK = 6; // 木から取れる枝の「たくわえ」。殴ると1本ずつへり、空になると取れない
+const TREE_REGROW_SECONDS = 22; // 枝が1本ふえるまでの時間（つまり、1分で3本ほど）
 
 const chipGeo = tint(new THREE.BoxGeometry(0.12, 0.12, 0.12), 0xffffff);
 const chipMats = {
@@ -21,7 +23,7 @@ export class Harvest {
     this.chips = [];
     this.events = []; // 画面側に伝えたい出来事（'gain' / 'felled' / 'thud'）
     this.nodes = [];
-    this.nodes.push({ type: 'tree', name: '木', x: world.tree.x, z: world.tree.z, r: world.tree.r + 0.3, bank: 0, gains: 0 });
+    this.nodes.push({ type: 'tree', name: '木', x: world.tree.x, z: world.tree.z, r: world.tree.r + 0.3, bank: 0, gains: 0, stock: TREE_STOCK });
     for (const m of world.mushrooms) {
       this.nodes.push({
         type: 'mushroom',
@@ -94,6 +96,15 @@ export class Harvest {
     const itemId = node.type === 'tree' ? 'twig' : 'mushroom';
     while (node.bank >= HITS_PER_ITEM) {
       node.bank -= HITS_PER_ITEM;
+      if (node.type === 'tree') {
+        // 木の枝には、取れる数に限りがある（時間がたつと、少しずつ新しい枝が落ちてくる）
+        if (node.stock < 1) {
+          node.bank = 0;
+          this.events.push({ type: 'depleted', node });
+          break;
+        }
+        node.stock -= 1;
+      }
       this.give(itemId, ctx);
       if (node.type === 'tree') {
         node.gains++;
@@ -146,6 +157,7 @@ export class Harvest {
 
     const q = new THREE.Quaternion();
     for (const n of this.nodes) {
+      if (n.type === 'tree') n.stock = Math.min(TREE_STOCK, n.stock + dt / TREE_REGROW_SECONDS);
       if (n.type !== 'mushroom') continue;
       n.t += dt;
       if (n.state === 'up') {

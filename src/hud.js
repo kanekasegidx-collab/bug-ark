@@ -17,24 +17,24 @@ function codeOfLabel(label) {
 /** 名札の下段に出す内容を、虫の状態から決める。key は「内容が変わったか」の判定に使う。 */
 function labelState(bug) {
   if (bug.tamed) return { key: `tamed-${bug.order}`, tamed: true, text: bug.order === 'stay' ? 'なかま・待機' : 'なかま' };
-  if (bug.def.hostile) {
-    const pct = Math.max(0, Math.round((bug.hp / bug.def.hostile.hp) * 100));
-    return { key: `hp-${pct}-${bug.isAsleep ? 1 : 0}`, hostile: true, hp: pct, steps: null };
-  }
   const steps = bug.trustSteps;
+  // 体力のゲージは、襲ってくる虫・怒っている虫・けがをしている虫に出す
+  const showHp = bug.isEnemy || bug.hp < bug.def.hp;
+  const hp = showHp ? Math.max(0, Math.round((bug.hp / bug.def.hp) * 100)) : undefined;
+  const base = { hostile: bug.isEnemy, hp };
   if (bug.trapTimer > 0) {
     const sec = Math.ceil(bug.trapTimer);
-    return { key: `trap-${sec}-${steps.done}`, steps, extra: `罠にかかった のこり${sec}秒` };
+    return { ...base, key: `trap-${sec}-${steps.done}-${hp}`, steps, extra: `罠にかかった のこり${sec}秒` };
   }
   if (bug.def.taming.method === 'knockout') {
     if (bug.isAsleep) {
       const sec = Math.ceil(bug.sleepTimer);
-      return { key: `sleep-${sec}-${steps.done}`, steps, extra: `気絶中 のこり${sec}秒` };
+      return { ...base, key: `sleep-${sec}-${steps.done}-${hp}`, steps, extra: `気絶中 のこり${sec}秒` };
     }
     const pct = Math.round(bug.stun * 100);
-    return { key: `stun-${pct}-${steps.done}`, steps: steps.done > 0 ? steps : null, stun: pct };
+    return { ...base, key: `stun-${pct}-${steps.done}-${hp}-${bug.isEnemy ? 1 : 0}`, steps: steps.done > 0 ? steps : null, stun: pct };
   }
-  return { key: `trust-${steps.done}`, steps };
+  return { ...base, key: `trust-${steps.done}-${hp}-${bug.isEnemy ? 1 : 0}`, steps };
 }
 
 export class Hud {
@@ -393,15 +393,13 @@ export class Hud {
             : [])
         );
         if (st.steps) rec.state.setAttribute('aria-label', `信頼 ${st.steps.done}/${st.steps.total}`);
-        if (st.hp !== undefined) {
-          rec.extra.innerHTML = `<span class="stun-k">体力</span><span class="stun-bar hp"><b style="width:${st.hp}%"></b></span>`;
-        } else if (st.stun !== undefined) {
-          rec.extra.innerHTML = `<span class="stun-k">気絶</span><span class="stun-bar"><b style="width:${st.stun}%"></b></span>`;
-        } else if (st.extra) {
-          rec.extra.textContent = st.extra;
-        } else {
-          rec.extra.replaceChildren();
-        }
+        // 体力と、気絶（または状況）を、必要なものだけ並べて出す
+        let html = '';
+        if (st.hp !== undefined) html += `<span class="stun-k">体力</span><span class="stun-bar hp"><b style="width:${st.hp}%"></b></span>`;
+        if (st.stun !== undefined) html += `<span class="stun-k">気絶</span><span class="stun-bar"><b style="width:${st.stun}%"></b></span>`;
+        if (st.extra) html += `<span class="tag-note">${st.extra}</span>`;
+        if (html) rec.extra.innerHTML = html;
+        else rec.extra.replaceChildren();
       }
     }
 

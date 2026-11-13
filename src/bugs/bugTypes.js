@@ -1,5 +1,5 @@
 // 虫の種類ごとの設定。新しい虫を足すときは、ここに1つ追加する。
-// 飼いならし方（taming）は、方式・好物・必要な量を設定として分けてあり、
+// すべての虫は、仲間にできる。飼いならし方（taming）は、方式・好物・必要な量を設定として分けてあり、
 // 方式ごとの処理は src/taming/ の中にある。
 // 特有の動き（ability）の処理は src/bugs/abilities.js の中にある。
 import { createPillbugModel } from './pillbug.js';
@@ -35,11 +35,21 @@ const aroundLair = (lair, spread, margin) => (world, rng) => {
 };
 const awayFromLairs = (x, z) => !nearLair(LAIRS.ant, 14)(x, z) && !nearLair(LAIRS.mantis, 14)(x, z) && !nearLair(LAIRS.spider, 14)(x, z);
 
+// 気性（性格）は、実際の虫をもとに決めている：
+//   aggressive … 見つけると襲ってくる（アリ・カマキリ・スズメバチ・ハエトリグモ）
+//   defensive  … 手を出さなければ無害。たたかれると反撃する（カブトムシ）
+//   timid      … こわがりで、逃げる（バッタ・チョウ・ホタル）
+//   passive    … 争わず、身をかためる（ダンゴムシ＝丸まる、カタツムリ＝殻にこもる）
+// 数字の目安：小人の体力は100。歩く速さは、小人が歩き5.4・走り9.2。
 export const BUG_TYPES = {
   pillbug: {
     name: 'ダンゴムシ',
     sciName: 'Armadillidium vulgare', // 標本ラベル風の表示に使う学名
     createModel: createPillbugModel,
+    nature: 'passive', // 争わない。おどろくと丸くなって身を守る（丸まっている間は、ダメージが半分）
+    hp: 10, // 体力
+    drop: 'berry', // 倒されたときに落とす物
+    respawn: 90, // 倒されてから、また出てくるまでの時間
     count: 5, // マップに出す数
     // 出現場所。1匹目はスタート地点の近くに出して、すぐ出会えるようにする
     spawn: (world, rng, i) => (i === 0 ? { x: 10, z: 7 } : world.findSpot(rng, { margin: 2.5, minR: 16, maxR: 52 })),
@@ -47,9 +57,9 @@ export const BUG_TYPES = {
     labelHeight: 2.0, // 名札を出す高さ
     seatHeight: 0.92, // 乗ったときの座る高さ
     hitHeight: 0.5, // 投げた物が当たる中心の高さ
-    wanderSpeed: 0.9, // 野生のときの歩く速さ
-    followSpeed: 9.4, // 仲間になってから、ついてくる速さ
-    mountSpeed: 10.2, // 乗って移動する速さ（小人の走りより速い）
+    wanderSpeed: 1.0, // 野生のときの歩く速さ
+    followSpeed: 7.0, // 仲間になってから、ついてくる速さ
+    mountSpeed: 6.5, // 乗って歩く速さ（転がると15.5）
     rideable: true,
     combat: { damage: 2, cooldown: 1.2 }, // 仲間になってから、自分で敵と戦うときの強さ
     curlsWhenScared: true, // おどろくと丸くなる
@@ -57,6 +67,7 @@ export const BUG_TYPES = {
     camLift: 1.45, // 乗ったときのカメラの高さ
     camDist: 1, // 乗ったときのカメラの距離（倍率）
     heroRadius: 3.0, // 乗ったとき、まわりの草を見えなくする半径
+    cling: { speed: 3.5, maxY: 96 }, // 大きな木の幹につかまって歩く速さ
     ability: {
       id: 'roll', // 丸まって転がる
       speed: 15.5, // 転がる速さ
@@ -76,6 +87,10 @@ export const BUG_TYPES = {
     name: 'カブトムシ',
     sciName: 'Trypoxylus dichotomus',
     createModel: createBeetleModel,
+    nature: 'defensive', // 手を出さなければ無害。たたかれると、角で反撃してくる
+    hp: 26,
+    drop: 'berry',
+    respawn: 120,
     count: 3,
     // 大きな木の根元のまわりに出る
     spawn: (world, rng) =>
@@ -92,17 +107,18 @@ export const BUG_TYPES = {
     seatForward: 1.3, // 座る位置を、体の中心からどれだけ前にずらすか（胸の上に座る）
     hitHeight: 1.4,
     wanderSpeed: 0.8,
-    followSpeed: 7.4,
-    mountSpeed: 7.2, // 歩きはゆっくり。そのかわり飛べる
+    followSpeed: 6.0,
+    mountSpeed: 5.8, // 歩きはゆっくり。そのかわり飛べる
     rideable: true,
     curlsWhenScared: false,
     approachesFood: false,
-    chargesWhenHit: true, // たたかれると怒って突進してくる
+    // たたかれて怒っている間だけ、追いかけて頭突きする
+    retaliate: { damage: 6, cooldown: 1.6, speed: 6.4, seconds: 10, leash: 34, giveUp: 28 },
     combat: { damage: 4, cooldown: 1.1 },
-    chargeSpeed: 6.4,
     camLift: 2.7,
     camDist: 1.55,
     heroRadius: 4.8,
+    cling: { speed: 5.5, maxY: 96 },
     ability: {
       id: 'fly', // はばたいて飛ぶ
       speed: 13, // 飛ぶ速さ
@@ -112,8 +128,6 @@ export const BUG_TYPES = {
       maxAlt: 70, // 飛べる高さの上限（木の葉の茂みの下あたりまで）
       clearAlt: 5, // この高さより上なら、小さな障害物を通りこせる
       clearRadius: 4.5, // 通りこせる障害物の大きさ（半径）
-      // 飛びながら大きな木の幹に向かうと、つかまって歩ける
-      cling: { speed: 5.5, maxY: 96 },
     },
     // ツノでつき上げる攻撃（乗っているときに、Qキーか左クリック）
     attack: { id: 'horn', name: 'ツノでつき上げる', power: 3, reach: 2.4, cooldown: 0.75 },
@@ -121,7 +135,7 @@ export const BUG_TYPES = {
       method: 'knockout', // 気絶させてから餌をあげる方式
       food: 'berry',
       amount: 3,
-      // 道具や攻撃ごとの効き目（合計1.0で気絶）。punch＝素手、horn＝カブトムシのツノ、roll＝ダンゴムシの転がり
+      // 道具や攻撃ごとの効き目（合計1.0で気絶）。書いていないものは src/attacks.js の標準値
       stun: { pebble: 0.34, stick: 0.25, sporeBag: 0.6, punch: 0.1, horn: 0.5, roll: 0.4 },
       sleepSeconds: 35, // 気絶している時間
     },
@@ -131,6 +145,10 @@ export const BUG_TYPES = {
     name: 'バッタ',
     sciName: 'Locusta migratoria',
     createModel: createGrasshopperModel,
+    nature: 'timid', // こわがりで、すばやく跳ねて逃げる
+    hp: 8,
+    drop: 'leaf',
+    respawn: 90,
     count: 3,
     spawn: (world, rng) => world.findSpot(rng, { margin: 2.5, minR: 22, maxR: 52, test: awayFromLairs }),
     radius: 1.1,
@@ -138,17 +156,19 @@ export const BUG_TYPES = {
     seatHeight: 1.75,
     hitHeight: 0.9,
     wanderSpeed: 1.4,
-    followSpeed: 9.8,
-    mountSpeed: 9.4,
+    followSpeed: 10,
+    mountSpeed: 8.5,
     rideable: true,
     curlsWhenScared: false,
     approachesFood: false,
     combat: { damage: 2, cooldown: 0.9 },
+    attack: { id: 'kick', name: '後ろ足でける', power: 2, reach: 2.4, cooldown: 0.8 },
     // すばやくて、小人が近づくと、はねて逃げる
     flees: { range: 7.5, speed: 10.5, seconds: 1.1 },
     camLift: 1.9,
     camDist: 1.15,
     heroRadius: 3.2,
+    cling: { speed: 5, maxY: 96 },
     ability: {
       id: 'leap', // 大ジャンプ
       power: 21, // とび上がる勢い
@@ -170,6 +190,10 @@ export const BUG_TYPES = {
     name: 'モンシロチョウ',
     sciName: 'Pieris rapae',
     createModel: createButterflyModel,
+    nature: 'timid', // とてもこわがり。戦う手段はなく、飛んで逃げる
+    hp: 4,
+    drop: 'leaf',
+    respawn: 90,
     count: 3,
     spawn: (world, rng) => world.findSpot(rng, { margin: 2.5, minR: 14, maxR: 48, test: awayFromLairs }),
     radius: 0.95,
@@ -177,20 +201,21 @@ export const BUG_TYPES = {
     seatHeight: 1.25,
     hitHeight: 1.0,
     wanderSpeed: 2.2,
-    followSpeed: 9.8,
-    mountSpeed: 5.5, // 地面を歩くのは苦手
+    followSpeed: 8,
+    mountSpeed: 3.5, // 地面を歩くのは苦手（飛ぶと9）
     rideable: true,
     curlsWhenScared: false,
     approachesFood: false,
     // こわがりで、走って近づかれたり、すぐそばで動かれたりすると、飛んで逃げる
     flees: { range: 9, runSpeed: 6.8, closeRange: 3.8, speed: 8, seconds: 1.6 },
-    flutters: { alt: 2.6, follow: 1.7 }, // 移動するときは、この高さをひらひら飛ぶ
+    flutters: { alt: 2.6, follow: 1.7 }, // 移動するときは、この高さをひらひら飛ぶ（止まっているときは地面におりる）
     camLift: 1.7,
     camDist: 1.15,
     heroRadius: 3.0,
+    cling: { speed: 4, maxY: 96 },
     ability: {
       id: 'hover', // ひらひら飛ぶ
-      speed: 10, // 飛ぶ速さ
+      speed: 9, // 飛ぶ速さ
       climb: 6.5, // 上がる・下がる速さ
       maxAlt: 90,
       clearAlt: 5,
@@ -203,54 +228,71 @@ export const BUG_TYPES = {
     },
   },
 
-  // ---- ここから下は、敵（仲間にはできない。攻撃で倒せて、しばらくするとまた出てくる）----
+  // ---- ここから下は、敵（見つけると襲ってくる）。気絶させて餌をあげれば、仲間にもできる ----
   ant: {
     name: 'アリ',
     sciName: 'Formica japonica',
     createModel: createAntModel,
+    nature: 'aggressive', // 集団で巣を守る。1匹がやられると、まわりの仲間も怒って集まる
+    hp: 6, // 体力（棒なら3回、素手なら6回で倒せる）
+    drop: 'berry', // 倒すと落とす物
+    respawn: 70, // 倒してから、また出てくるまでの時間
     count: 4,
     spawn: aroundLair(LAIRS.ant, 6, 1.2),
     radius: 0.7,
     labelHeight: 1.8,
     hitHeight: 0.6,
-    wanderSpeed: 1.8,
+    wanderSpeed: 2.6,
+    followSpeed: 11, // アリは小さいのに、とても速い
     rideable: false,
+    combat: { damage: 1.5, cooldown: 0.5 }, // 弱いけれど、すばやくかじる
     hostile: {
-      hp: 4, // 体力（棒なら2回、素手なら4回で倒せる）
       damage: 5, // かみつきの強さ（小人の体力は100）
       aggro: 12, // この距離まで近づくと、追いかけてくる
+      alert: 16, // 1匹が怒ると、この距離までの仲間も怒る
       speed: 6.6, // 追いかける速さ（小人の走りよりは遅い）
       cooldown: 1.3, // 次にかみつくまでの時間
       leash: 34, // すみかからこれ以上はなれると、あきらめて帰る
-      respawn: 70, // 倒してから、また出てくるまでの時間
-      drop: 'berry', // 倒すと落とす物
       hidesInRain: true, // 雨の間は、巣に帰って出てこない
     },
-    taming: { method: 'none', amount: 1 },
+    // 甘い木の実が好物。弱いので、すぐ気絶する
+    taming: { method: 'knockout', food: 'berry', amount: 2, stunMult: 1.5, sleepSeconds: 25 },
   },
 
   mantis: {
     name: 'カマキリ',
     sciName: 'Tenodera aridifolia',
     createModel: createMantisModel,
+    nature: 'aggressive', // 待ちぶせの狩人。動くものに、鎌を一撃で振り下ろす
+    hp: 26,
+    drop: 'berry',
+    respawn: 150,
     count: 1,
     spawn: aroundLair(LAIRS.mantis, 4, 2.6),
     radius: 1.9,
     labelHeight: 5.0,
+    seatHeight: 3.2,
+    seatForward: 0.4,
     hitHeight: 1.8,
     wanderSpeed: 1.2,
-    rideable: false,
+    followSpeed: 7.0,
+    mountSpeed: 7.0,
+    rideable: true,
+    combat: { damage: 6, cooldown: 1.4 }, // 仲間の中でいちばん強い
+    attack: { id: 'scythe', name: '鎌でなぎはらう', power: 4, reach: 4.2, cooldown: 1.3 },
+    camLift: 3.4,
+    camDist: 1.6,
+    heroRadius: 5.0,
+    cling: { speed: 5, maxY: 96 },
     hostile: {
-      hp: 26,
       damage: 22,
-      aggro: 15,
+      aggro: 11, // 待ちぶせなので、気づく距離は短め
       speed: 7.6,
       cooldown: 1.7,
       leash: 30,
-      respawn: 150,
-      drop: 'berry',
     },
-    taming: { method: 'none', amount: 1 },
+    // 気絶しにくい。眠らせるには、胞子袋が頼り
+    taming: { method: 'knockout', food: 'mushroom', amount: 4, stunMult: 0.6, sleepSeconds: 20 },
   },
 
   // ---- ここから下は、ためし版5で足した虫。記録の並び順を守るため、新しい虫はかならず末尾に足す ----
@@ -258,6 +300,10 @@ export const BUG_TYPES = {
     name: 'カタツムリ',
     sciName: 'Euhadra peliomphala',
     createModel: createSnailModel,
+    nature: 'passive', // 争わず、殻にこもる
+    hp: 14,
+    drop: 'leaf',
+    respawn: 100,
     count: 2,
     // 水たまりのまわりの、しめった場所に出る
     spawn: (world, rng) =>
@@ -273,14 +319,17 @@ export const BUG_TYPES = {
     seatHeight: 2.35,
     hitHeight: 1.0,
     wanderSpeed: 0.4,
-    followSpeed: 4.6, // ついてくるのは、ゆっくり
-    mountSpeed: 3.8,
+    followSpeed: 2.6, // ついてくるのは、とてもゆっくり
+    mountSpeed: 2.2,
     rideable: true,
     curlsWhenScared: true, // おどろくと殻にこもる
     approachesFood: true,
+    combat: { damage: 0.8, cooldown: 1.5 },
+    attack: { id: 'bash', name: '殻でぶつかる', power: 1, reach: 1.7, cooldown: 1.4 },
     camLift: 2.3,
     camDist: 1.15,
     heroRadius: 3.2,
+    cling: { speed: 1.6, maxY: 96 },
     ability: {
       id: 'shell', // 殻にこもって身を守る
     },
@@ -291,6 +340,10 @@ export const BUG_TYPES = {
     name: 'ホタル',
     sciName: 'Luciola cruciata',
     createModel: createFireflyModel,
+    nature: 'timid', // 無害で、おとなしい。夜にだけ光って飛ぶ
+    hp: 4,
+    drop: 'mushroom',
+    respawn: 90,
     count: 3,
     spawn: (world, rng) => world.findSpot(rng, { margin: 2.5, minR: 12, maxR: 46, test: awayFromLairs }),
     nightOnly: true, // 野生のホタルは、夜にだけ出てくる
@@ -300,17 +353,20 @@ export const BUG_TYPES = {
     seatHeight: 1.2,
     hitHeight: 1.0,
     wanderSpeed: 2.0,
-    followSpeed: 9.8,
-    mountSpeed: 5.5,
+    followSpeed: 6.5,
+    mountSpeed: 4.2,
     rideable: true,
     curlsWhenScared: false,
     approachesFood: false,
+    combat: { damage: 0.5, cooldown: 1.2 },
+    attack: { id: 'tap', name: '体当たり', power: 1, reach: 1.7, cooldown: 1.0 },
     flees: { range: 9, runSpeed: 6.8, closeRange: 3.4, speed: 7.5, seconds: 1.5 },
     flutters: { alt: 2.3, follow: 1.9 },
     camLift: 1.7,
     camDist: 1.15,
     heroRadius: 3.0,
-    ability: { id: 'hover', speed: 11, climb: 6.5, maxAlt: 90, clearAlt: 5, clearRadius: 4.5 },
+    cling: { speed: 3.5, maxY: 96 },
+    ability: { id: 'hover', speed: 6.5, climb: 6.5, maxAlt: 90, clearAlt: 5, clearRadius: 4.5 },
     taming: { method: 'patience', amount: 8, range: 7 },
   },
 
@@ -318,50 +374,74 @@ export const BUG_TYPES = {
     name: 'ハエトリグモ',
     sciName: 'Plexippus paykulli',
     createModel: createSpiderModel,
+    nature: 'aggressive', // 小さな獲物を狩る。気づいた相手に、ぴょんと跳びかかる
+    hp: 12,
+    drop: 'mushroom',
+    respawn: 120,
     count: 2,
     spawn: aroundLair(LAIRS.spider, 5, 1.8),
     radius: 1.25,
     labelHeight: 2.6,
+    seatHeight: 1.5,
     hitHeight: 0.9,
     wanderSpeed: 1.6,
-    rideable: false,
+    followSpeed: 12,
+    mountSpeed: 11, // 速い（跳ぶと、もっと速い）
+    rideable: true,
+    combat: { damage: 3, cooldown: 0.8 },
+    attack: { id: 'fang', name: '牙でかみつく', power: 2, reach: 2.4, cooldown: 0.7 },
+    camLift: 2.0,
+    camDist: 1.2,
+    heroRadius: 3.4,
+    cling: { speed: 7, maxY: 96 },
+    ability: { id: 'leap', power: 17, gravity: 24, speed: 13, clearAlt: 3, clearRadius: 4.5 },
     hostile: {
-      hp: 12,
-      damage: 12,
-      aggro: 14,
+      damage: 9,
+      aggro: 10,
       speed: 7.6,
       pounce: 17, // 少しはなれた所から、この速さでとびかかる
       cooldown: 1.5,
       leash: 32,
-      respawn: 120,
-      drop: 'mushroom',
     },
-    taming: { method: 'none', amount: 1 },
+    taming: { method: 'knockout', food: 'leaf', amount: 3, stunMult: 0.8, sleepSeconds: 25 },
   },
 
   hornet: {
     name: 'スズメバチ',
     sciName: 'Vespa mandarinia',
     createModel: createHornetModel,
+    nature: 'aggressive', // 巣に近づくものを、毒針でどこまでも追いかける。1匹が怒ると、仲間も集まる
+    hp: 14,
+    drop: 'berry',
+    respawn: 150,
     count: 2,
     spawn: aroundLair(LAIRS.hornet, 6, 1.5),
     radius: 1.1,
     labelHeight: 2.4,
+    seatHeight: 1.5,
     hitHeight: 1.1,
     wanderSpeed: 3.2,
-    rideable: false,
+    followSpeed: 16,
+    mountSpeed: 5, // 地面を歩くのは苦手（飛ぶと18。いちばん速い）
+    rideable: true,
+    combat: { damage: 4, cooldown: 0.7 },
+    attack: { id: 'sting', name: '毒針でさす', power: 2, reach: 2.4, cooldown: 0.6 },
+    camLift: 1.9,
+    camDist: 1.2,
+    heroRadius: 3.2,
+    cling: { speed: 7, maxY: 96 },
+    flutters: { alt: 0, follow: 3.5 }, // 仲間になったあとは、低く飛んでついてくる
+    ability: { id: 'fly', speed: 18, climb: 11, sink: 6, dive: 18, maxAlt: 70, clearAlt: 5, clearRadius: 4.5 },
     hostile: {
-      hp: 8,
       damage: 14,
       aggro: 13, // 高い所を飛んでいるので、地面を歩いている小人には気づきにくい
+      alert: 22,
       speed: 9.4,
       cooldown: 1.6,
       leash: 46,
-      respawn: 150,
-      drop: 'berry',
       flies: true, // 空を飛ぶ。飛んでいる小人も追いかける
       cruise: 17, // ふだん飛んでいる高さ
     },
-    taming: { method: 'none', amount: 1 },
+    taming: { method: 'knockout', food: 'berry', amount: 4, stunMult: 0.8, sleepSeconds: 20 },
   },
 };
