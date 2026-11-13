@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import { damp, angleDamp, lerp, tint, lowPolyMaterial } from './util.js';
 import { itemGeometry } from './items.js';
 
-const WALK_SPEED = 4.2;
-const RUN_SPEED = 7.2;
+const WALK_SPEED = 5.4;
+const RUN_SPEED = 9.2;
 const JUMP_SPEED = 6.6;
 const GRAVITY = 18;
 const RADIUS = 0.3;
@@ -101,6 +101,7 @@ export class Player {
     this.knockX = 0; // はじき飛ばされたときの勢い
     this.knockZ = 0;
     this.swingT = 0; // 道具をふる動きの残り時間
+    this.tiltQ = null; // 木につかまった虫に乗っているときの、体の傾き
     scene.add(group);
   }
 
@@ -140,6 +141,7 @@ export class Player {
     if (!bug) return;
     bug.setMounted(false);
     this.mount = null;
+    this.tiltQ = null;
     // 虫の右側に降りる
     const off = bug.def.radius + 0.5;
     this.pos.set(bug.pos.x + Math.cos(bug.yaw) * off, 0, bug.pos.z - Math.sin(bug.yaw) * off);
@@ -169,7 +171,14 @@ export class Player {
       const fwd = bug.def.seatForward || 0;
       const standH = bug.def.ability && bug.def.ability.standHeight;
       const seatY = standH ? lerp(bug.def.seatHeight - 0.4, standH, bug.curl) : bug.def.seatHeight - 0.4;
-      this.pos.set(bug.pos.x + Math.sin(bug.yaw) * fwd, bug.pos.y + seatY, bug.pos.z + Math.cos(bug.yaw) * fwd);
+      if (bug.cling) {
+        // 幹につかまっている虫の背中に、同じ傾きで座る
+        this.pos.copy(bug.pos).addScaledVector(bug.clingN, seatY).addScaledVector(bug.clingDir, fwd);
+        this.tiltQ = bug.clingQ;
+      } else {
+        this.pos.set(bug.pos.x + Math.sin(bug.yaw) * fwd, bug.pos.y + seatY, bug.pos.z + Math.cos(bug.yaw) * fwd);
+        this.tiltQ = null;
+      }
       this.yaw = bug.yaw;
       this.hSpeed = bug.speedNow;
       this.animate(dt, bug.rolling ? 'ground' : 'ride');
@@ -177,7 +186,7 @@ export class Player {
     }
 
     let target = len > 0 ? (input.down('ShiftLeft') || input.down('ShiftRight') ? RUN_SPEED : WALK_SPEED) : 0;
-    const wading = world.heightAt(this.pos.x, this.pos.z) < world.waterY - 0.05;
+    const wading = world.inWater(this.pos.x, this.pos.z);
     if (wading) target *= 0.6;
     this.hSpeed = damp(this.hSpeed, target, 12, dt);
     if (len > 0) {
@@ -256,6 +265,7 @@ export class Player {
     p.legL.rotation.z += (spread - p.legL.rotation.z) * r;
     p.legR.rotation.z += (-spread - p.legR.rotation.z) * r;
     this.group.position.set(this.pos.x, this.pos.y + bob, this.pos.z);
-    this.group.rotation.y = this.yaw;
+    if (this.tiltQ) this.group.quaternion.copy(this.tiltQ);
+    else this.group.rotation.set(0, this.yaw, 0);
   }
 }

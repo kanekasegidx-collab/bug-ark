@@ -11,10 +11,12 @@ import { getTamingMethod } from './taming/index.js';
  */
 export const TOOLS = {
   pebble: { key: 'Digit1', keyLabel: '1', kind: 'throw', verb: '投げる' },
-  stick: { key: 'Digit2', keyLabel: '2', kind: 'melee', verb: 'ふる' },
+  stick: { key: 'Digit2', keyLabel: '2', kind: 'melee', verb: 'ふる', power: 2, reach: 1.8 },
   sporeBag: { key: 'Digit3', keyLabel: '3', kind: 'throw', verb: '投げる', burst: 3.4 },
 };
 export const TOOL_ORDER = ['pebble', 'stick', 'sporeBag'];
+/** 何も持っていないときは、素手で殴る（棒より弱く、届く距離も短い） */
+export const PUNCH = { kind: 'melee', verb: '殴る', power: 1, reach: 1.5 };
 
 const GRAVITY = 18;
 const THROW_SPEED = 14;
@@ -25,10 +27,12 @@ const shotMat = lowPolyMaterial();
 const puffGeo = new THREE.IcosahedronGeometry(1, 1);
 
 export class Tools {
-  constructor(scene, world, pickups) {
+  constructor(scene, world, pickups, harvest) {
     this.scene = scene;
     this.world = world;
     this.pickups = pickups;
+    this.harvest = harvest;
+    this.ramCooldown = 0; // 転がってぶつかる攻撃の、次に当てられるまでの時間
     this.equipped = null; // いま手に持っている道具
     this.cooldown = 0;
     this.shots = []; // 飛んでいる物
@@ -63,39 +67,60 @@ export class Tools {
     return best;
   }
 
-  /** いま持っている道具を使う。camYaw はカメラの向き（正面に向かって使う）。 */
+  /** (x,z) から (fx,fz) の向きで、いちばん近い「まだ仲間でない虫」を探す。reach は体の表面からの距離 */
+  bugInFront(ctx, x, z, fx, fz, reach, except = null) {
+    let hit = null;
+    let hitD = Infinity;
+    for (const b of ctx.bugs.list) {
+      if (b.tamed || b === except) continue;
+      const dx = b.pos.x - x;
+      const dz = b.pos.z - z;
+      const d = Math.hypot(dx, dz);
+      if (d > b.def.radius + reach || d < 1e-3) continue;
+      if ((dx * fx + dz * fz) / d < 0.25) continue;
+      if (d < hitD) {
+        hitD = d;
+        hit = b;
+      }
+    }
+    return hit;
+  }
+
+  /** 虫を少し押しのける */
+  shove(bug, dirX, dirZ, amount) {
+    bug.pos.x += dirX * amount;
+    bug.pos.z += dirZ * amount;
+    this.world.resolve(bug.pos, bug.def.radius);
+  }
+
+  /**
+   * 道具を使う。乗っているときは虫の攻撃、何も持っていないときは素手で殴る。
+   * camYaw はカメラの向き（正面に向かって使う）。
+   */
   use(ctx, camYaw) {
-    const id = this.equipped;
     const pl = ctx.player;
-    if (!id || this.cooldown > 0 || pl.isMounted) return;
-    if (ctx.inventory.count(id) <= 0) {
-      this.equipped = null;
+    if (this.cooldown > 0) return;
+    if (pl.isMounted) {
+      this.mountAttack(ctx);
       return;
+    }
+    let id = this.equipped;
+    if (id && ctx.inventory.count(id) <= 0) {
+      this.equipped = null;
+      id = null;
     }
     let fx = -Math.sin(camYaw);
     let fz = -Math.cos(camYaw);
-    const tool = TOOLS[id];
+    const tool = id ? TOOLS[id] : PUNCH;
 
     if (tool.kind === 'melee') {
-      this.cooldown = 0.55;
-      // 正面の近くにいる虫をたたく
-      let hit = null;
-      let hitD = Infinity;
-      for (const b of ctx.bugs.list) {
-        if (b.tamed) continue;
-        const dx = b.pos.x - pl.pos.x;
-        const dz = b.pos.z - pl.pos.z;
-        const d = Math.hypot(dx, dz);
-        if (d > b.def.radius + 1.8 || d < 1e-3) continue;
-        if ((dx * fx + dz * fz) / d < 0.25) continue;
-        if (d < hitD) {
-          hitD = d;
-          hit = b;
-        }
-      }
+      this.cooldown = id ? 0.55 : 0.42;
       pl.swing(fx, fz);
       this.events.push({ type: 'swing' });
-      if (hit) this.applyHit(hit, id, ctx);
+      // 正面の近くにいる虫をたたく。虫がいなければ、木やキノコを殴る
+      const hit = this.bugInFront(ctx, pl.pos.x, pl.pos.z, fx, fz, tool.reach);
+      if (hit) this.applyHit(hit, id || 'punch', ctx);
+      else this.harvest.strike(pl.pos.x, pl.pos.z, fx, fz, tool.reach, tool.power, ctx);
       return;
     }
 
@@ -127,6 +152,67 @@ export class Tools {
     this.scene.add(mesh);
     this.shots.push({ id, mesh, pos: start, vel, life: 4 });
     this.events.push({ type: 'throw', id });
+  }
+
+  /** 乗っている虫の攻撃（ツノでつき上げる、など）。虫ごとの設定は bugTypes.js の attack にある。 */
+  mountAttack(ctx) {
+    const bug = ctx.player.mount;
+    const atk = bug && bug.def.attack;
+    if (!atk || bug.cling) return;
+    this.cooldown = atk.cooldown;
+    bug.attackT = 1; // 攻撃の動きを始める
+    this.events.push({ type: 'horn' });
+    if (bug.alt > 1.5) return; // 高く飛んでいるときは、地上のものには届かない
+    const fx = Math.sin(bug.yaw);
+    const fz = Math.cos(bug.yaw);
+    const reach = bug.def.radius + atk.reach;
+    let hitAny = false;
+    for (const b of ctx.bugs.list) {
+      if (b.tamed || b === bug) continue;
+      const dx = b.pos.x - bug.pos.x;
+      const dz = b.pos.z - bug.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > reach + b.def.radius || d < 1e-3 || (dx * fx + dz * fz) / d < 0.3) continue;
+      this.applyHit(b, atk.id, ctx);
+      this.shove(b, dx / d, dz / d, 1.6);
+      hitAny = true;
+    }
+    if (!hitAny) this.harvest.strike(bug.pos.x, bug.pos.z, fx, fz, reach, atk.power, ctx);
+  }
+
+  /** 転がっている虫が、何かにぶつかったときの攻撃 */
+  updateRam(dt, ctx) {
+    this.ramCooldown = Math.max(0, this.ramCooldown - dt);
+    const bug = ctx.player.mount;
+    if (!bug || !bug.rolling || this.ramCooldown > 0) return;
+    const ram = bug.def.ability.ram;
+    if (!ram || bug.speedNow < ram.minSpeed) return;
+    const fx = Math.sin(bug.yaw);
+    const fz = Math.cos(bug.yaw);
+    let hit = false;
+    for (const b of ctx.bugs.list) {
+      if (b.tamed || b === bug) continue;
+      const dx = b.pos.x - bug.pos.x;
+      const dz = b.pos.z - bug.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > bug.def.radius + b.def.radius + 0.35 || d < 1e-3 || (dx * fx + dz * fz) / d < 0.2) continue;
+      this.applyHit(b, ram.id, ctx);
+      this.shove(b, dx / d, dz / d, 1.2);
+      hit = true;
+    }
+    if (!hit) {
+      const node = this.harvest.touching(bug.pos.x, bug.pos.z, bug.def.radius * 0.85);
+      if (node && (node.x - bug.pos.x) * fx + (node.z - bug.pos.z) * fz > 0) {
+        this.harvest.hit(node, ram.power, bug.pos.x, bug.pos.z, ctx);
+        hit = true;
+      }
+    }
+    if (hit) {
+      // ぶつかった反動で、少しはね返る
+      this.ramCooldown = 0.7;
+      bug.speedNow = -bug.speedNow * 0.35;
+      this.events.push({ type: 'ram' });
+    }
   }
 
   applyHit(bug, toolId, ctx) {
@@ -168,6 +254,7 @@ export class Tools {
 
   update(dt, ctx) {
     this.cooldown = Math.max(0, this.cooldown - dt);
+    this.updateRam(dt, ctx);
 
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i];

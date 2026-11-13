@@ -1,6 +1,7 @@
 // 画面の表示（操作の案内・持ち物・道具作り・虫の名札と目印・お知らせ）
 import { ITEMS, ITEM_ORDER, RECIPES } from './items.js';
 import { TOOLS } from './tools.js';
+import { PIECES, PIECE_ORDER } from './build.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -33,6 +34,9 @@ export class Hud {
       inventoryList: $('inventory-list'),
       craft: $('craft'),
       craftList: $('craft-list'),
+      build: $('build'),
+      buildList: $('build-list'),
+      buildNote: $('build-note'),
       overlay: $('overlay'),
       overlayNote: $('overlay-note'),
       startBtn: $('start-btn'),
@@ -44,6 +48,9 @@ export class Hud {
     this.slots = {};
     this.rows = {};
     this.craftRows = [];
+    this.buildRows = [];
+    this.buildKey = '';
+    this.flagEls = new Map();
     this.labelEls = new Map();
     this.onCraft = null; // 道具作りの行をクリックしたときに呼ばれる
 
@@ -62,6 +69,14 @@ export class Hud {
       this.el.inventoryList.appendChild(row);
       this.rows[id] = row;
     }
+
+    PIECE_ORDER.forEach((id, i) => {
+      const def = PIECES[id];
+      const row = document.createElement('li');
+      row.innerHTML = `<kbd>${i + 1}</kbd><span class="inv-name">${def.name}</span><span class="craft-needs"></span><span class="inv-desc">${def.desc}</span>`;
+      this.el.buildList.appendChild(row);
+      this.buildRows.push(row);
+    });
 
     RECIPES.forEach((recipe, i) => {
       const item = ITEMS[recipe.id];
@@ -104,6 +119,64 @@ export class Hud {
     }
   }
 
+  /** 建築の一覧（どれを選んでいるか、材料が足りているか）を表示に反映する */
+  renderBuild(builder, inventory) {
+    const key = `${builder.active}|${builder.index}|${builder.reason}|${PIECE_ORDER.map((id) => Object.keys(PIECES[id].needs).map((item) => inventory.count(item)).join(',')).join(';')}`;
+    if (key === this.buildKey) return;
+    this.buildKey = key;
+    this.el.build.hidden = !builder.active;
+    this.el.buildNote.textContent = builder.reason;
+    PIECE_ORDER.forEach((id, i) => {
+      const row = this.buildRows[i];
+      row.classList.toggle('selected', i === builder.index);
+      row.classList.toggle('empty', !builder.canAfford(inventory, id));
+      row.querySelector('.craft-needs').replaceChildren(
+        ...Object.entries(PIECES[id].needs).map(([item, need]) => {
+          const span = document.createElement('span');
+          span.className = inventory.count(item) >= need ? 'ok' : 'short';
+          span.textContent = `${ITEMS[item].name} ${inventory.count(item)}/${need}`;
+          return span;
+        })
+      );
+    });
+  }
+
+  /** 目印の旗の場所を、画面に出す。view は虫の目印と同じ形。 */
+  updateFlag(item, view) {
+    let rec = this.flagEls.get(item);
+    if (!rec) {
+      const el = document.createElement('div');
+      el.className = 'tag pin flag';
+      el.innerHTML = `<span class="tag-arrow">▲</span><span class="tag-name">旗</span><span class="tag-dist"></span>`;
+      this.el.labels.appendChild(el);
+      rec = { el, arrow: el.querySelector('.tag-arrow'), distEl: el.querySelector('.tag-dist'), dist: -1, shown: true };
+      this.flagEls.set(item, rec);
+    }
+    const shown = view.mode !== 'hidden';
+    if (shown !== rec.shown) {
+      rec.shown = shown;
+      rec.el.hidden = !shown;
+    }
+    if (!shown) return;
+    const d = Math.round(view.dist);
+    if (d !== rec.dist) {
+      rec.dist = d;
+      rec.distEl.textContent = `${d}歩`;
+    }
+    const edge = view.angle !== null;
+    rec.arrow.hidden = !edge;
+    if (edge) rec.arrow.style.transform = `rotate(${(view.angle + Math.PI / 2).toFixed(2)}rad)`;
+    rec.el.style.transform = `translate(${view.x.toFixed(1)}px, ${view.y.toFixed(1)}px) translate(-50%, -50%)`;
+  }
+
+  removeFlag(item) {
+    const rec = this.flagEls.get(item);
+    if (rec) {
+      rec.el.remove();
+      this.flagEls.delete(item);
+    }
+  }
+
   toggleInventory() {
     this.el.inventory.hidden = !this.el.inventory.hidden;
     if (!this.el.inventory.hidden) this.el.craft.hidden = true;
@@ -112,6 +185,10 @@ export class Hud {
   toggleCraft() {
     this.el.craft.hidden = !this.el.craft.hidden;
     if (!this.el.craft.hidden) this.el.inventory.hidden = true;
+  }
+
+  closeCraft() {
+    this.el.craft.hidden = true;
   }
 
   get craftOpen() {

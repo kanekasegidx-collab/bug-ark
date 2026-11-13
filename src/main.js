@@ -5,7 +5,9 @@ import { createWorld } from './world.js';
 import { Player } from './player.js';
 import { CameraRig } from './camera.js';
 import { Pickups, ITEMS, RECIPES } from './items.js';
-import { Tools, TOOLS, TOOL_ORDER } from './tools.js';
+import { Tools, TOOLS, TOOL_ORDER, PUNCH } from './tools.js';
+import { Harvest } from './harvest.js';
+import { Builder, PIECE_ORDER } from './build.js';
 import { Inventory } from './inventory.js';
 import { Bugs } from './bugs/index.js';
 import { getTamingMethod } from './taming/index.js';
@@ -44,7 +46,9 @@ function boot() {
   const pickups = new Pickups(scene, world);
   const inventory = new Inventory();
   const bugs = new Bugs(scene, world);
-  const tools = new Tools(scene, world, pickups);
+  const harvest = new Harvest(scene, world);
+  const tools = new Tools(scene, world, pickups, harvest);
+  const builder = new Builder(scene, world);
   const sfx = new Sfx();
 
   const state = {
@@ -58,11 +62,14 @@ function boot() {
     hintedStartle: false,
     hintedDrag: false,
     hintedAngry: false,
+    hintedCling: false,
+    hintedFelled: false,
     shownEquipped: null,
   };
   const ctx = { player, world, inventory, bugs, time: 0 };
 
   inventory.onChange((id) => hud.renderItems(inventory, id, tools.equipped));
+  hud.renderBuild(builder, inventory);
   hud.renderItems(inventory);
   hud.bindSensitivity(input);
 
@@ -154,6 +161,7 @@ function boot() {
 
   // ---- 進行のヒント ----
   function guideText(nearWild) {
+    if (builder.active) return '建てたい場所を向いて、Qキーか左クリックで置く（Bキーで終わる）';
     const tamedAny = bugs.list.some((b) => b.tamed);
     if (!tamedAny) {
       const berries = inventory.count('berry');
@@ -180,7 +188,7 @@ function boot() {
       return `大きな木の根元にいる${name}を、道具で気絶させよう（Qキーか左クリック）`;
     }
     if (tough.some((b) => b.tamed) && !state.everFlew) return 'カブトムシに乗って、Spaceキーを押しつづけると空を飛べる';
-    return '草むらを自由に探検しよう。Tキーで待機、Gキーで仲間を呼べる';
+    return '自由に探検しよう。Bキーで拠点を建てられる。木やキノコは殴ると素材が取れる';
   }
 
   // ---- 虫の名札と目印を、画面上の位置に合わせる ----
@@ -241,6 +249,35 @@ function boot() {
       view.y = sy;
       hud.updateBugLabel(b, view);
     }
+
+    // 目印の旗：どこにいても、場所と距離が分かるように出す
+    for (const it of builder.placed) {
+      if (!it.def.marker) continue;
+      v.set(it.x, it.y + 3.6, it.z);
+      view.dist = Math.hypot(it.x - player.pos.x, it.z - player.pos.z);
+      v.applyMatrix4(camera.matrixWorldInverse);
+      const behind = v.z > -0.2;
+      v.applyMatrix4(camera.projectionMatrix);
+      const onScreen = !behind && Math.abs(v.x) < 1.02 && Math.abs(v.y) < 1.02;
+      let ox = (v.x * 0.5) * w;
+      let oy = (-v.y * 0.5) * h;
+      view.mode = state.markers && view.dist > 6 ? 'pin' : 'hidden';
+      view.angle = null;
+      if (!onScreen) {
+        if (behind) {
+          ox = -ox;
+          oy = -oy;
+        }
+        const len = Math.hypot(ox, oy) || 1;
+        const fit = Math.min(halfW / Math.max(1e-3, Math.abs(ox)), halfH / Math.max(1e-3, Math.abs(oy)));
+        ox *= fit;
+        oy *= fit;
+        view.angle = Math.atan2(oy / len, ox / len);
+      }
+      view.x = w / 2 + ox;
+      view.y = h / 2 + oy;
+      hud.updateFlag(it, view);
+    }
   }
 
   // ---- 1フレームぶんのゲーム進行 ----
@@ -260,26 +297,79 @@ function boot() {
       return;
     }
 
-    // 数字キー：道具作りの画面が開いていれば「作る」、閉じていれば「道具を手に持つ」
+    // Bキー：建築をはじめる／終わる（虫に乗っている間は使えない）
+    if (input.wasPressed('KeyB')) {
+      if (player.isMounted) hud.toast('虫から降りると、建てられる');
+      else {
+        builder.setActive(!builder.active);
+        if (builder.active) hud.closeCraft();
+      }
+    }
+    if (builder.active && player.isMounted) builder.setActive(false);
+
+    // 数字キー：道具作りの画面が開いていれば「作る」、建築中なら「建てる物を選ぶ」、それ以外は「道具を手に持つ」
+    const act = input.wasPressed('KeyQ') || input.wasPressed('Mouse0');
     if (hud.craftOpen) {
       RECIPES.forEach((_, i) => {
         if (input.wasPressed(`Digit${i + 1}`)) craft(i);
       });
+    } else if (builder.active) {
+      PIECE_ORDER.forEach((_, i) => {
+        if (input.wasPressed(`Digit${i + 1}`)) builder.select(i);
+      });
     } else {
       for (const id of TOOL_ORDER) if (input.wasPressed(TOOLS[id].key)) tools.select(id, inventory);
     }
-    if (input.wasPressed('KeyQ') || input.wasPressed('Mouse0')) tools.use(ctx, rig.yaw);
+    if (builder.active) {
+      if (input.wasPressed('KeyZ')) builder.rotate(1);
+      if (input.wasPressed('KeyX')) builder.rotate(-1);
+      if (act) builder.place(ctx);
+    } else if (act) {
+      tools.use(ctx, rig.yaw);
+    }
 
     player.update(dt, input, rig.yaw, bugs.list);
     bugs.update(dt, ctx);
     pickups.update(dt, state.time);
     tools.update(dt, ctx);
+    harvest.update(dt);
+    builder.update(ctx, rig.yaw);
+
+    for (const ev of builder.events) {
+      if (ev.type === 'placed') {
+        sfx.play('craft');
+        hud.toast(`${ev.item.def.name}を置いた`, 'good');
+      } else if (ev.type === 'removed') {
+        sfx.play('off');
+        hud.removeFlag(ev.item);
+        hud.toast(`${ev.item.def.name}をこわした（材料がもどった）`);
+      } else if (ev.type === 'blocked') {
+        hud.toast(ev.reason);
+      }
+    }
+    builder.events.length = 0;
+    hud.renderBuild(builder, inventory);
+
+    for (const ev of harvest.events) {
+      if (ev.type === 'thud') sfx.play('hit');
+      else if (ev.type === 'gain') sfx.play('pickup');
+      else if (ev.type === 'felled') {
+        sfx.play('ko');
+        if (!state.hintedFelled) {
+          state.hintedFelled = true;
+          hud.toast('キノコが倒れた。しばらくすると、また生えてくる');
+        }
+      }
+    }
+    harvest.events.length = 0;
 
     for (const ev of tools.events) {
       if (ev.type === 'empty') {
         hud.toast(ITEMS[ev.id].crafted ? `${ITEMS[ev.id].name}を持っていない（Cキーで作れる）` : `${ITEMS[ev.id].name}を持っていない`);
-      } else if (ev.type === 'throw' || ev.type === 'swing' || ev.type === 'hit' || ev.type === 'puff') {
+      } else if (ev.type === 'throw' || ev.type === 'swing' || ev.type === 'hit' || ev.type === 'puff' || ev.type === 'ram') {
         sfx.play(ev.type);
+      } else if (ev.type === 'horn') {
+        sfx.play('swing');
       }
     }
     tools.events.length = 0;
@@ -315,6 +405,14 @@ function boot() {
           hud.toast(`${b.def.name}が気絶した。眠っているうちに${ITEMS[b.def.taming.food].name}をあげよう`, 'good');
         } else if (ev === 'woke') {
           hud.toast(`${b.def.name}が目をさました`);
+        } else if (ev === 'cling') {
+          // 幹を外から見る向きに、カメラをゆっくり合わせる
+          rig.easeYawTo(Math.atan2(b.clingN.x, b.clingN.z));
+          sfx.play('ride');
+          if (!state.hintedCling) {
+            state.hintedCling = true;
+            hud.toast('木につかまった。W・Sで上下、A・Dで横に歩ける');
+          }
         }
       }
       b.events.length = 0;
@@ -344,23 +442,37 @@ function boot() {
       }
     }
 
-    const near = bugs.nearest(player.pos, BUG_REACH, (b) => b !== player.mount);
+    // 近くの仲間と、近くの野生の虫は、別々に探す（両方がそばにいても、どちらにも操作できるように）
+    const nearFriend = bugs.nearest(player.pos, BUG_REACH, (b) => b.tamed && b !== player.mount);
+    const nearStranger = bugs.nearest(player.pos, BUG_REACH, (b) => !b.tamed && Math.abs(b.pos.y - player.pos.y) < 4); // 高く飛んでいるときは、真下の虫は対象にしない
     let nearWild = null;
     if (player.isMounted) {
       const mount = player.mount;
-      if (mount.alt > 0.6) {
+      if (mount.cling) {
         state.everFlew = true;
-        prompts.push({ hint: '地面に降りると、Rキーで降りられる' });
+        prompts.push({ keyLabel: 'W S A D', text: '幹を歩く' });
+        prompts.push({ keyLabel: 'Space', text: '飛び立つ' });
       } else {
-        prompts.push({ keyLabel: 'R', text: '降りる' });
-        if (input.wasPressed('KeyR')) {
-          player.dismount();
-          sfx.play('off');
+        if (mount.alt > 0.6) {
+          state.everFlew = true;
+          prompts.push({ hint: '地面に降りると、Rキーで降りられる' });
+        } else {
+          prompts.push({ keyLabel: 'R', text: '降りる' });
+          if (input.wasPressed('KeyR')) {
+            player.dismount();
+            sfx.play('off');
+          }
+        }
+        const ability = mount.ability;
+        if (ability) prompts.push({ keyLabel: ability.keyLabel, text: ability.text });
+        if (mount.def.attack) prompts.push({ keyLabel: 'Q', text: mount.def.attack.name });
+        if (mount.def.ability && mount.def.ability.cling) {
+          const dTree = Math.hypot(mount.pos.x - world.tree.x, mount.pos.z - world.tree.z) - world.tree.r;
+          if (dTree < 14) prompts.push({ hint: '木に向かって進むと、幹につかまれる' });
         }
       }
-      const ability = mount.ability;
-      if (ability) prompts.push({ keyLabel: ability.keyLabel, text: ability.text });
-    } else if (near && near.tamed) {
+    } else if (nearFriend) {
+      const near = nearFriend;
       if (near.def.rideable) {
         prompts.push({ keyLabel: 'R', text: '背中に乗る' });
         if (input.wasPressed('KeyR')) {
@@ -378,7 +490,8 @@ function boot() {
         hud.toast(staying ? `${near.def.name}：ついてくる` : `${near.def.name}：ここで待つ`);
       }
     }
-    if (near && !near.tamed) {
+    if (nearStranger) {
+      const near = nearStranger;
       nearWild = near;
       const method = getTamingMethod(near.def);
       const action = method.getAction(near, ctx);
@@ -390,7 +503,24 @@ function boot() {
         }
       }
     }
-    if (held) prompts.push({ keyLabel: 'Q', text: `${ITEMS[held].name}を${TOOLS[held].verb}` });
+    if (builder.active) {
+      // 建築中の操作
+      prompts.length = 0;
+      prompts.push({ keyLabel: 'Q', text: `${builder.piece.name}を置く` });
+      prompts.push({ keyLabel: 'Z X', text: '回す' });
+      const built = builder.nearest(player.pos, 4);
+      if (built) {
+        prompts.push({ keyLabel: 'V', text: `${built.def.name}をこわす` });
+        if (input.wasPressed('KeyV')) builder.remove(built, ctx);
+      }
+      prompts.push({ keyLabel: 'B', text: '終わる' });
+    } else if (!player.isMounted) {
+      // 正面に木やキノコがあれば、殴れることを知らせる
+      const tool = held ? TOOLS[held] : PUNCH;
+      const node = tool.kind === 'melee' ? harvest.find(player.pos.x, player.pos.z, -Math.sin(rig.yaw), -Math.cos(rig.yaw), tool.reach) : null;
+      if (node) prompts.push({ keyLabel: 'Q', text: held ? `${node.name}を${ITEMS[held].name}でたたく` : `${node.name}を殴る` });
+      else if (held) prompts.push({ keyLabel: 'Q', text: `${ITEMS[held].name}を${TOOLS[held].verb}` });
+    }
     hud.setPrompts(prompts);
     hud.setGuide(guideText(nearWild));
 
@@ -432,7 +562,7 @@ function boot() {
   requestAnimationFrame(frame);
 
   // 動作確認用（開発時にブラウザのコンソールや自動テストから中を見るための窓口）
-  window.__bugArk = { state, player, bugs, pickups, inventory, tools, hud, rig, world, input, quality, applyQuality, run, step, renderer, scene, camera };
+  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, applyQuality, run, step, renderer, scene, camera };
 }
 
 boot();

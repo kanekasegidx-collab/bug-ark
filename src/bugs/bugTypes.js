@@ -19,8 +19,8 @@ export const BUG_TYPES = {
     seatHeight: 0.92, // 乗ったときの座る高さ
     hitHeight: 0.5, // 投げた物が当たる中心の高さ
     wanderSpeed: 0.9, // 野生のときの歩く速さ
-    followSpeed: 6.8, // 仲間になってから、ついてくる速さ
-    mountSpeed: 8.6, // 乗って移動する速さ（小人の走りより速い）
+    followSpeed: 9.4, // 仲間になってから、ついてくる速さ
+    mountSpeed: 10.2, // 乗って移動する速さ（小人の走りより速い）
     rideable: true,
     curlsWhenScared: true, // おどろくと丸くなる
     approachesFood: true, // 好物を持った小人に寄ってくる
@@ -29,9 +29,11 @@ export const BUG_TYPES = {
     heroRadius: 3.0, // 乗ったとき、まわりの草を見えなくする半径
     ability: {
       id: 'roll', // 丸まって転がる
-      speed: 13.5, // 転がる速さ
+      speed: 15.5, // 転がる速さ
       ballRadius: 0.8, // 玉の半径（回転の見た目に使う）
       standHeight: 1.36, // 玉の上に立つ高さ
+      // 転がってぶつかる攻撃：この速さ以上でぶつかると当たる
+      ram: { id: 'roll', power: 3, minSpeed: 8 },
     },
     taming: {
       method: 'feed', // 餌で仲良くなる方式
@@ -60,8 +62,8 @@ export const BUG_TYPES = {
     seatForward: 1.3, // 座る位置を、体の中心からどれだけ前にずらすか（胸の上に座る）
     hitHeight: 1.4,
     wanderSpeed: 0.8,
-    followSpeed: 5.4,
-    mountSpeed: 6.2, // 歩きはゆっくり。そのかわり飛べる
+    followSpeed: 7.4,
+    mountSpeed: 7.2, // 歩きはゆっくり。そのかわり飛べる
     rideable: true,
     curlsWhenScared: false,
     approachesFood: false,
@@ -72,18 +74,24 @@ export const BUG_TYPES = {
     heroRadius: 4.8,
     ability: {
       id: 'fly', // はばたいて飛ぶ
-      speed: 11, // 飛ぶ速さ
-      climb: 5.5, // 上がる速さ
-      sink: 3.4, // 降りる速さ
-      maxAlt: 14, // 飛べる高さの上限
+      speed: 13, // 飛ぶ速さ
+      climb: 9, // 上がる速さ
+      sink: 4.5, // 降りる速さ
+      dive: 14, // Shiftを押しているときの、急いで降りる速さ
+      maxAlt: 70, // 飛べる高さの上限（木の葉の茂みの下あたりまで）
       clearAlt: 5, // この高さより上なら、小さな障害物を通りこせる
       clearRadius: 4.5, // 通りこせる障害物の大きさ（半径）
+      // 飛びながら大きな木の幹に向かうと、つかまって歩ける
+      cling: { speed: 5.5, maxY: 96 },
     },
+    // ツノでつき上げる攻撃（乗っているときに、Qキーか左クリック）
+    attack: { id: 'horn', name: 'ツノでつき上げる', power: 3, reach: 2.4, cooldown: 0.75 },
     taming: {
       method: 'knockout', // 気絶させてから餌をあげる方式
       food: 'berry',
       amount: 3,
-      stun: { pebble: 0.34, stick: 0.25, sporeBag: 0.6 }, // 道具ごとの効き目（合計1.0で気絶）
+      // 道具や攻撃ごとの効き目（合計1.0で気絶）。punch＝素手、horn＝カブトムシのツノ、roll＝ダンゴムシの転がり
+      stun: { pebble: 0.34, stick: 0.25, sporeBag: 0.6, punch: 0.1, horn: 0.5, roll: 0.4 },
       sleepSeconds: 35, // 気絶している時間
     },
   },

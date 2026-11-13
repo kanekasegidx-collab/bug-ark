@@ -119,7 +119,7 @@ export function createBeetleModel(rng) {
 
   let sleepK = 0;
 
-  function pose({ time, moving, asleep, fly = 0, charging }) {
+  function pose({ time, moving, asleep, fly = 0, charging, attack = 0 }) {
     sleepK += ((asleep ? 1 : 0) - sleepK) * 0.12;
     const walk = moving && fly < 0.3;
     for (const l of legs) {
@@ -135,7 +135,9 @@ export function createBeetleModel(rng) {
     }
     const breathe = Math.sin(time * (asleep ? 1.4 : 2.2)) * 0.02;
     body.position.y = -0.52 * sleepK + breathe + (walk ? Math.abs(Math.sin(time * 11)) * 0.05 : 0) + fly * Math.sin(time * 5) * 0.1;
-    body.rotation.x = (charging ? 0.22 : 0) + fly * 0.1; // 怒ったときは頭を下げて、ツノを前に向ける
+    // 怒ったときは頭を下げて、ツノを前に向ける。攻撃のときは、前に出ながらツノをつき上げる
+    body.rotation.x = (charging ? 0.22 : 0) + fly * 0.1 - attack * 0.5;
+    body.position.z = attack * 0.7;
     body.rotation.z = sleepK * 0.14 + (charging ? Math.sin(time * 30) * 0.02 : 0);
   }
 

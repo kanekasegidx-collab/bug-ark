@@ -66,7 +66,7 @@ kbd {
 
 /* ---- 虫の名札（標本ラベル風）---- */
 #labels { position: absolute; inset: 0; overflow: hidden; }
-#guide, #help, #toasts, #bottom, .panel { z-index: 2; } /* 名札より手前に出す */
+#guide, #help, #toasts, #bottom, .panel, #build { z-index: 2; } /* 名札より手前に出す */
 .tag {
   position: absolute; left: 0; top: 0; display: grid; justify-items: center; gap: 1px;
   padding: 4px 9px 5px; background: var(--paper-soft); border: 1px solid var(--ink); border-radius: 1px; box-shadow: var(--shadow);
@@ -137,6 +137,23 @@ kbd {
 .craft-needs .ok { color: var(--leaf); }
 .craft-needs .short { color: var(--berry); }
 .fine { margin: 8px 0 0; font-size: 12px; color: var(--ink-soft); }
+
+/* ---- 建てる物の一覧（画面の右側。景色のじゃまにならないよう、小さく出す）---- */
+#build {
+  position: absolute; right: var(--gr); top: calc(var(--gt) + 56px); width: min(250px, calc(100% - var(--gl) - var(--gr)));
+  padding: 10px 12px 8px; background: var(--paper-soft); border: 1px solid var(--ink); border-radius: 2px; box-shadow: var(--shadow);
+}
+#build h2 { margin: 0 0 4px; font: 400 16px/1.2 var(--f-display); letter-spacing: 0.08em; color: var(--leaf); }
+#build ul { list-style: none; margin: 0; padding: 0; }
+#build li { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; align-items: center; padding: 5px 6px; border-top: 1px dashed var(--line); border-left: 3px solid transparent; }
+#build li.selected { border-left-color: var(--berry); background: rgba(184, 50, 58, 0.09); }
+#build li.empty .inv-name { color: var(--ink-soft); }
+#build .inv-name { font-size: 14px; }
+#build .craft-needs, #build .inv-desc { grid-column: 2; font-size: 12px; }
+#build li:not(.selected) .inv-desc { display: none; }
+#build-note { margin: 6px 0 0; min-height: 1.3em; font-size: 12.5px; font-weight: 700; color: var(--berry); }
+.tag.pin.flag { background: var(--berry); border-color: var(--ink); opacity: 0.95; }
+.tag.pin.flag .tag-name, .tag.pin.flag .tag-dist, .tag.pin.flag .tag-arrow { color: var(--paper); }
 
 /* ---- はじめる／一時停止の画面 ---- */
 #overlay {

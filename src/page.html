@@ -22,8 +22,9 @@
         <dt><kbd>R</kbd></dt><dd>虫に乗る／降りる</dd>
         <dt><kbd>T</kbd> <kbd>G</kbd></dt><dd>待機／追従・呼ぶ</dd>
         <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></dt><dd>道具を手に持つ</dd>
-        <dt><kbd>Q</kbd> クリック</dt><dd>道具を使う</dd>
+        <dt><kbd>Q</kbd> クリック</dt><dd>殴る・道具や虫の攻撃</dd>
         <dt><kbd>C</kbd> <kbd>I</kbd></dt><dd>道具作り・持ち物</dd>
+        <dt><kbd>B</kbd></dt><dd>建てる（柵・屋根など）</dd>
         <dt><kbd>M</kbd></dt><dd>虫の目印を出す／消す</dd>
         <dt><kbd>,</kbd><kbd>.</kbd></dt><dd>視点の感度</dd>
         <dt><kbd>H</kbd></dt><dd>この案内を消す</dd>
@@ -44,6 +45,13 @@
       <p class="fine"><kbd>I</kbd> で閉じる</p>
     </section>
 
+    <section id="build" hidden aria-label="建てる">
+      <h2>建てる</h2>
+      <ul id="build-list"></ul>
+      <p id="build-note" role="status"></p>
+      <p class="fine">数字キーで選ぶ・<kbd>Q</kbd> 置く・<kbd>Z</kbd><kbd>X</kbd> 回す・<kbd>V</kbd> こわす・<kbd>B</kbd> 終わる</p>
+    </section>
+
     <section id="craft" class="panel" hidden aria-label="道具を作る">
       <h2>道具を作る</h2>
       <ul id="craft-list"></ul>
@@ -53,7 +61,7 @@
 
   <div id="overlay">
     <div class="card">
-      <p class="eyebrow">ためし版 2 ・ 仮題</p>
+      <p class="eyebrow">ためし版 3 ・ 仮題</p>
       <h1>虫ARK</h1>
       <p class="lead">小人になって、公園の草むらで虫と仲良くなろう。</p>
       <dl class="keys">
@@ -63,7 +71,7 @@
         <dt><kbd>E</kbd> <kbd>F</kbd> <kbd>R</kbd></dt><dd>拾う・餌をあげる・虫に乗る</dd>
         <dt><kbd>T</kbd> <kbd>G</kbd></dt><dd>仲間に待機／追従を指示・全員を呼ぶ</dd>
         <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> <kbd>Q</kbd></dt><dd>道具を持つ・使う（左クリックでも使える）</dd>
-        <dt><kbd>C</kbd> <kbd>I</kbd></dt><dd>道具を作る・持ち物を見る</dd>
+        <dt><kbd>C</kbd> <kbd>I</kbd> <kbd>B</kbd></dt><dd>道具を作る・持ち物を見る・建てる</dd>
       </dl>
       <div class="setting">
         <label for="sens">視点の感度</label>

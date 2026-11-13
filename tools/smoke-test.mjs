@@ -357,7 +357,10 @@ try {
   const bi = await game(() => window.__bugArk.bugs.list.findIndex((b) => b.typeId === 'beetle'));
   check(await game(() => {
     const g = window.__bugArk;
-    return g.bugs.list.filter((b) => b.typeId === 'beetle').every((b) => Math.hypot(b.pos.x + 40, b.pos.z + 36) > 20);
+    return g.bugs.list.filter((b) => b.typeId === 'beetle').every((b) => {
+      const d = Math.hypot(b.pos.x - g.world.tree.x, b.pos.z - g.world.tree.z);
+      return d > 13 && d < 47; // 出現場所（22〜38）から、うろうろ歩く範囲まで
+    });
   }), 'カブトムシが、大きな木の根元のまわりにいる');
   await near(bi, 9);
   await lookAtBug(bi, 9, 0);
@@ -406,6 +409,12 @@ try {
   await advance(3);
   await tap('KeyR');
   check(await game(() => window.__bugArk.player.isMounted), 'カブトムシの背中に乗れる');
+  // 木につかまってしまわないよう、木とは反対（マップの中心）のほうへ飛ぶ
+  await game((i) => {
+    const g = window.__bugArk;
+    const b = g.bugs.list[i];
+    g.rig.yaw = Math.atan2(b.pos.x, b.pos.z);
+  }, bi);
   await page.keyboard.down('Space');
   await page.keyboard.down('KeyW');
   await until((i) => window.__bugArk.bugs.list[i].alt > 7, bi, 12);
@@ -415,10 +424,245 @@ try {
   await shot('15-flying');
   await page.keyboard.up('Space');
   await page.keyboard.up('KeyW');
-  await until((i) => window.__bugArk.bugs.list[i].alt < 0.1, bi, 15);
+  await page.keyboard.down('ShiftLeft'); // 急いで降りる
+  await until((i) => window.__bugArk.bugs.list[i].alt < 0.1, bi, 30);
+  await page.keyboard.up('ShiftLeft');
   await advance(10);
   await tap('KeyR');
   check(await game(() => !window.__bugArk.player.isMounted), '着地すると、降りられる');
+
+  // ======== ここから、ためし版3で足した機能の確認 ========
+  /** 小人を、ある場所から dist だけ手前（マップの中心側）に置いて、その場所のほうを向かせる */
+  const faceSpot = (x, z, dist) => game(({ x, z, dist }) => {
+    const g = window.__bugArk;
+    const len = Math.hypot(x, z) || 1;
+    const ux = -x / len;
+    const uz = -z / len;
+    g.player.pos.set(x + ux * dist, 0, z + uz * dist);
+    g.player.pos.y = g.world.heightAt(g.player.pos.x, g.player.pos.z);
+    g.player.knockX = g.player.knockZ = 0;
+    g.rig.yaw = Math.atan2(ux, uz);
+    g.rig.focus.copy(g.player.pos);
+  }, { x, z, dist });
+  await game((i) => window.__bugArk.bugs.list[i].setOrder('stay'), bi);
+
+  // 素手で木を殴ると、枝が取れる
+  const tree = await game(() => ({ x: window.__bugArk.world.tree.x, z: window.__bugArk.world.tree.z, r: window.__bugArk.world.tree.r }));
+  await tap('Digit2');
+  const eq1 = await game(() => window.__bugArk.tools.equipped);
+  await tap('Digit2'); // もう一度押して、素手にもどす
+  const eq2 = await game(() => window.__bugArk.tools.equipped);
+  check(eq1 === 'stick' && eq2 === null, '同じ数字キーをもう一度押すと、道具をしまえる');
+  await faceSpot(tree.x, tree.z, tree.r + 1.4);
+  await advance(3);
+  const twig0 = await game(() => window.__bugArk.inventory.count('twig'));
+  for (let i = 0; i < 4; i++) {
+    await tap('KeyQ');
+    await advance(16);
+  }
+  const twig1 = await game(() => window.__bugArk.inventory.count('twig'));
+  check(twig1 >= twig0 + 2, `素手で木を殴ると、枝が取れる（${twig0} → ${twig1}）`);
+
+  // キノコを殴る → 取れる → 倒れて消える
+  const mi = await game(() => window.__bugArk.harvest.nodes.findIndex((n) => n.type === 'mushroom'));
+  const mush = await game((i) => {
+    const n = window.__bugArk.harvest.nodes[i];
+    return { x: n.x, z: n.z, r: n.r };
+  }, mi);
+  await faceSpot(mush.x, mush.z, mush.r + 1.0);
+  await advance(3);
+  const mc0 = await game(() => window.__bugArk.inventory.count('mushroom'));
+  for (let i = 0; i < 6; i++) {
+    await tap('KeyQ');
+    await advance(16);
+    if (i === 2) await shot('16-punch-mushroom');
+  }
+  const mc1 = await game(() => window.__bugArk.inventory.count('mushroom'));
+  check(mc1 >= mc0 + 3, `キノコを殴ると、キノコが取れる（${mc0} → ${mc1}）`);
+  check(await game((i) => window.__bugArk.harvest.nodes[i].state !== 'up', mi), '殴り続けると、キノコが倒れる');
+  await until((i) => window.__bugArk.harvest.nodes[i].state === 'gone', mi, 6);
+  check(await game((i) => {
+    const g = window.__bugArk;
+    const n = g.harvest.nodes[i];
+    return !n.mesh.visible && !g.world.colliders.includes(n.collider);
+  }, mi), '倒れたキノコは消えて、通り抜けられるようになる');
+
+  // ダンゴムシの転がり攻撃
+  const b2 = await game((skip) => window.__bugArk.bugs.list.findIndex((b, i) => b.typeId === 'beetle' && i !== skip), bi);
+  const placeMount = (rider, target, dist) => game(({ rider, target, dist }) => {
+    const g = window.__bugArk;
+    const m = g.bugs.list[rider];
+    const t = g.bugs.list[target];
+    const len = Math.hypot(t.pos.x, t.pos.z) || 1;
+    const ux = -t.pos.x / len;
+    const uz = -t.pos.z / len;
+    m.pos.x = t.pos.x + ux * dist;
+    m.pos.z = t.pos.z + uz * dist;
+    m.yaw = Math.atan2(-ux, -uz);
+    m.speedNow = 0;
+    g.rig.yaw = Math.atan2(ux, uz);
+  }, { rider, target, dist });
+  await near(0, 2.4);
+  await advance(3);
+  await tap('KeyR');
+  await placeMount(0, b2, 11);
+  await page.keyboard.down('ShiftLeft');
+  await page.keyboard.down('KeyW');
+  await until((i) => window.__bugArk.bugs.list[i].stun >= 0.39, b2, 8);
+  await page.keyboard.up('KeyW');
+  await page.keyboard.up('ShiftLeft');
+  check(true, 'ダンゴムシで転がってぶつかると、相手の気絶ゲージがたまる');
+  await advance(30);
+  await tap('KeyR');
+  await game(() => window.__bugArk.bugs.list[0].setOrder('stay'));
+
+  // カブトムシのツノ攻撃
+  await near(bi, 3.2);
+  await advance(3);
+  await tap('KeyR');
+  await placeMount(bi, b2, 6);
+  await advance(3);
+  const hornA = await game((i) => window.__bugArk.bugs.list[i].stun, b2);
+  await tap('KeyQ');
+  await advance(4);
+  await shot('17-horn');
+  const hornB = await game((i) => window.__bugArk.bugs.list[i].stun, b2);
+  check(hornB > hornA + 0.4, `カブトムシのツノでつき上げると、相手の気絶ゲージがたまる（${hornA.toFixed(2)} → ${hornB.toFixed(2)}）`);
+
+  // 高く飛ぶ → 木につかまる
+  await game((i) => {
+    const g = window.__bugArk;
+    const b = g.bugs.list[i];
+    const t = g.world.tree;
+    const len = Math.hypot(t.x, t.z);
+    b.pos.x = t.x - (t.x / len) * (t.r + 14);
+    b.pos.z = t.z - (t.z / len) * (t.r + 14);
+    g.rig.yaw = Math.atan2(-t.x / len, -t.z / len); // 木のほうを向く
+  }, bi);
+  await page.keyboard.down('Space');
+  await until((i) => window.__bugArk.bugs.list[i].alt > 30, bi, 12);
+  check(true, '前より高く飛べる（高さ30以上）');
+  await game(() => { window.__bugArk.rig.pitch = 0.5; });
+  await advance(6);
+  await shot('18-high');
+  await page.keyboard.down('KeyW');
+  await until((i) => !!window.__bugArk.bugs.list[i].cling, bi, 10);
+  await page.keyboard.up('Space');
+  check(true, '飛びながら木に向かうと、幹につかまる');
+  const cl0 = await game((i) => ({ ...window.__bugArk.bugs.list[i].cling }), bi);
+  await until(({ i, y }) => window.__bugArk.bugs.list[i].cling.y > y + 3, { i: bi, y: cl0.y }, 5);
+  await page.keyboard.up('KeyW');
+  await page.keyboard.down('KeyD');
+  await until(({ i, a }) => Math.abs(window.__bugArk.bugs.list[i].cling.a - a) > 0.15, { i: bi, a: cl0.a }, 6);
+  await page.keyboard.up('KeyD');
+  check(true, '幹の上を、W・Sで上下、A・Dで横に歩ける');
+  check(await game((i) => {
+    const g = window.__bugArk;
+    const b = g.bugs.list[i];
+    const d = Math.hypot(b.pos.x - g.world.tree.x, b.pos.z - g.world.tree.z);
+    return d > 10.5 && d < 16.5;
+  }, bi), 'つかまっている間、体は幹の表面にある');
+  await game(() => { window.__bugArk.rig.pitch = 0.25; window.__bugArk.rig.autoYaw = null; });
+  await advance(20);
+  await shot('19-cling');
+  await tap('Space');
+  check(await game((i) => !window.__bugArk.bugs.list[i].cling && window.__bugArk.bugs.list[i].alt > 5, bi), 'Spaceで幹から飛び立てる');
+  await page.keyboard.down('ShiftLeft');
+  await until((i) => window.__bugArk.bugs.list[i].alt < 0.1, bi, 15);
+  await page.keyboard.up('ShiftLeft');
+  check(true, 'Shiftで急いで降りられる');
+  await advance(10);
+
+  // 歩いて木に向かっても、幹につかまれる（根っこやキノコのない場所を探して試す）
+  const groundSpot = await game((i) => {
+    const g = window.__bugArk;
+    const b = g.bugs.list[i];
+    const t = g.world.tree;
+    const reach = t.r + 0.3 + b.def.radius * 0.85 + 0.2;
+    for (let a = 0; a < Math.PI * 2; a += 0.15) {
+      const x = t.x + Math.sin(a) * reach;
+      const z = t.z + Math.cos(a) * reach;
+      if (Math.hypot(x, z) > 56) continue;
+      if (g.world.colliders.some((c) => c.r < 10 && Math.hypot(c.x - x, c.z - z) < c.r + b.def.radius + 0.4)) continue;
+      b.pos.x = x;
+      b.pos.z = z;
+      b.yaw = Math.atan2(-Math.sin(a), -Math.cos(a));
+      b.speedNow = 0;
+      g.rig.yaw = Math.atan2(Math.sin(a), Math.cos(a)); // カメラは幹の外から、幹のほうを見る
+      return true;
+    }
+    return false;
+  }, bi);
+  check(groundSpot, '幹のそばに、歩いて近づける場所がある');
+  await page.keyboard.down('KeyW');
+  await until((i) => !!window.__bugArk.bugs.list[i].cling, bi, 4);
+  check(true, '歩いて木に向かって押しつづけても、幹につかまる');
+  await until((i) => window.__bugArk.bugs.list[i].cling && window.__bugArk.bugs.list[i].cling.y > 12, bi, 6);
+  await page.keyboard.up('KeyW');
+  await page.keyboard.down('KeyS');
+  await until((i) => !window.__bugArk.bugs.list[i].cling && window.__bugArk.bugs.list[i].alt < 0.1, bi, 10);
+  await page.keyboard.up('KeyS');
+  check(true, 'Sで根元まで降りると、地面に立つ');
+  await advance(10);
+  await tap('KeyR');
+  await game((i) => window.__bugArk.bugs.list[i].setOrder('stay'), bi);
+
+  // 建築
+  await game(() => {
+    const g = window.__bugArk;
+    g.inventory.add('twig', 6);
+    g.inventory.add('leaf', 8);
+    g.player.pos.set(0, g.world.heightAt(0, 0), 0);
+    g.rig.yaw = 0.6;
+    g.rig.pitch = 0.4;
+    g.rig.focus.copy(g.player.pos);
+  });
+  await advance(3);
+  await tap('KeyB');
+  check(await game(() => window.__bugArk.builder.active && !window.__bugArk.hud.el.build.hidden), 'Bキーで建築の一覧が出る');
+  const col0 = await game(() => window.__bugArk.world.colliders.length);
+  const tw0 = await game(() => window.__bugArk.inventory.count('twig'));
+  await tap('KeyQ');
+  check(await game(({ col0, tw0 }) => {
+    const g = window.__bugArk;
+    return g.builder.placed.length === 1 && g.world.colliders.length === col0 + 3 && g.inventory.count('twig') === tw0 - 2;
+  }, { col0, tw0 }), '柵を置ける（材料がへり、通り抜けできなくなる）');
+  await tap('Digit2');
+  await game(() => { window.__bugArk.rig.yaw += 1.6; });
+  await advance(3);
+  await tap('KeyQ');
+  await tap('Digit4');
+  await game(() => { window.__bugArk.rig.yaw += 1.6; });
+  await advance(3);
+  await tap('KeyQ');
+  check(await game(() => window.__bugArk.builder.placed.map((p) => p.id).join(',') === 'fence,roof,flag'), '屋根と旗も置ける');
+  await game(() => { window.__bugArk.rig.yaw -= 1.6; window.__bugArk.rig.dist = window.__bugArk.rig.distTarget = 11; });
+  await advance(10);
+  await shot('20-build');
+  await game(() => {
+    const g = window.__bugArk;
+    const f = g.builder.placed[0];
+    g.player.pos.x = f.x + 1.2;
+    g.player.pos.z = f.z + 1.2;
+  });
+  await advance(3);
+  await tap('KeyV');
+  check(await game((tw0) => {
+    const g = window.__bugArk;
+    return g.builder.placed.length === 2 && g.inventory.count('twig') === tw0 - 2 - 1;
+  }, tw0), 'Vキーでこわすと、材料がもどる');
+  await tap('KeyB');
+  await game(() => {
+    const g = window.__bugArk;
+    g.player.pos.set(-12, g.world.heightAt(-12, 18), 18);
+  });
+  await advance(4);
+  check(await game(() => {
+    const g = window.__bugArk;
+    const flag = g.builder.placed.find((p) => p.id === 'flag');
+    const rec = g.hud.flagEls.get(flag);
+    return !g.builder.active && rec && !rec.el.hidden;
+  }), '離れても、旗の目印が画面に出る');
 
   check(errors.length === 0, `エラーが出ていない${errors.length ? `：${errors.slice(0, 3).join(' / ')}` : ''}`);
 } catch (err) {

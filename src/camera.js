@@ -1,6 +1,6 @@
 // 三人称カメラ：小人の背後から、マウスで自由に回せる
 import * as THREE from 'three';
-import { clamp, damp } from './util.js';
+import { clamp, damp, angleDamp } from './util.js';
 
 export class CameraRig {
   constructor(camera) {
@@ -13,6 +13,12 @@ export class CameraRig {
     this.ready = false;
     this.viewDist = this.dist;
     this.distScale = 1;
+    this.autoYaw = null; // ゆっくり合わせにいく向き（なければ null）
+  }
+
+  /** カメラの向きを、指定の向きへなめらかに合わせる */
+  easeYawTo(yaw) {
+    this.autoYaw = yaw;
   }
 
   update(dt, input, target, lift, world, distScale = 1) {
@@ -25,6 +31,14 @@ export class CameraRig {
     if (input.down('ArrowRight')) this.yaw -= 1.9 * dt;
     if (input.down('ArrowUp')) this.pitch -= 1.2 * dt;
     if (input.down('ArrowDown')) this.pitch += 1.2 * dt;
+    // 自動で向きを合わせている途中（木につかまったときなど）。マウスを動かしたら、そこでやめる
+    if (this.autoYaw !== null) {
+      if (Math.abs(input.lookDX) > 2) this.autoYaw = null;
+      else {
+        this.yaw = angleDamp(this.yaw, this.autoYaw, 5, dt);
+        if (Math.abs(Math.atan2(Math.sin(this.yaw - this.autoYaw), Math.cos(this.yaw - this.autoYaw))) < 0.03) this.autoYaw = null;
+      }
+    }
     this.pitch = clamp(this.pitch, -0.3, 1.35);
     if (input.wheel) this.distTarget = clamp(this.distTarget * (1 + input.wheel * 0.12), 3, 16);
     this.distScale = damp(this.distScale, distScale, 4, dt); // 大きな虫に乗ったときは、少し引いて映す

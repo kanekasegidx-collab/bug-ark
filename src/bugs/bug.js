@@ -1,9 +1,13 @@
 // 虫1匹ぶんの動き：野生（うろうろ・おどろく・怒る・気絶）／仲間（ついてくる・待つ）／乗られている
 import * as THREE from 'three';
 import { damp, angleDamp } from '../util.js';
+import { trunkSurface } from '../world.js';
 import { BUG_TYPES } from './bugTypes.js';
 import { ABILITIES } from './abilities.js';
 import { getTamingMethod } from '../taming/index.js';
+
+const _v = new THREE.Vector3();
+const _m = new THREE.Matrix4();
 
 export class Bug {
   constructor(scene, world, typeId, x, z, rng) {
@@ -36,6 +40,13 @@ export class Bug {
     this.fly = 0; // 飛んでいる見た目の度合い（0〜1）
     this.rolling = false; // 丸まって転がっているか
     this.rollAngle = 0;
+    this.attackT = 0; // 攻撃の動きの残り（1→0）
+    this.pushT = 0; // 幹を押しつづけている時間（地面から幹につかまるときに使う）
+    // 木の幹につかまっているときの情報（a＝幹のまわりの位置、y＝高さ、phi＝頭の向き）。つかまっていなければ null
+    this.cling = null;
+    this.clingN = new THREE.Vector3(); // 幹から外へ向かう向き
+    this.clingDir = new THREE.Vector3(); // 頭の向き
+    this.clingQ = new THREE.Quaternion(); // 幹にはりついた姿勢
 
     this.curl = 0;
     this.eatTimer = 0;
@@ -115,9 +126,63 @@ export class Bug {
     }
   }
 
+  /** 幹の表面に体を置き、はりついた姿勢を計算する */
+  placeOnTrunk() {
+    const c = this.cling;
+    const t = this.world.tree;
+    const r = trunkSurface(c.a, c.y);
+    const n = this.clingN.set(Math.sin(c.a), 0, Math.cos(c.a));
+    this.pos.set(t.x + n.x * r, c.y, t.z + n.z * r);
+    // 頭の向き：phi が 0 なら真上、プラスなら（外から見て）右
+    const sp = Math.sin(c.phi);
+    const dir = this.clingDir.set(Math.cos(c.a) * sp, Math.cos(c.phi), -Math.sin(c.a) * sp);
+    const side = _v.crossVectors(n, dir);
+    this.clingQ.setFromRotationMatrix(_m.makeBasis(side, n, dir));
+    this.alt = Math.max(0, c.y - this.world.heightAt(this.pos.x, this.pos.z));
+  }
+
+  /** 幹からはなれる。takeOff が true なら飛び立ち、false なら地面に降りる */
+  release(takeOff) {
+    const n = this.clingN;
+    const out = takeOff ? 2.4 : this.def.radius * 0.85 + 0.6;
+    this.pos.x += n.x * out;
+    this.pos.z += n.z * out;
+    this.yaw = Math.atan2(n.x, n.z);
+    this.cling = null;
+    this.alt = takeOff ? Math.max(0, this.pos.y - this.world.heightAt(this.pos.x, this.pos.z)) : 0;
+    this.altVel = takeOff ? 3 : 0;
+    this.speedNow = 0;
+  }
+
+  /** 幹につかまっているときの操作：W・Sで上下、A・Dで横、Spaceで飛び立つ */
+  driveCling(dt, input) {
+    const c = this.cling;
+    const cl = this.def.ability.cling;
+    if (input.wasPressed('Space')) {
+      this.release(true);
+      return;
+    }
+    const up = (input.down('KeyW') ? 1 : 0) - (input.down('KeyS') ? 1 : 0);
+    const side = (input.down('KeyD') ? 1 : 0) - (input.down('KeyA') ? 1 : 0);
+    const len = Math.hypot(up, side);
+    this.moving = len > 0;
+    this.speedNow = len > 0 ? cl.speed : 0;
+    if (len > 0) {
+      c.phi = angleDamp(c.phi, Math.atan2(side, up), 9, dt);
+      c.y = Math.min(cl.maxY, c.y + (up / len) * cl.speed * dt);
+      c.a += ((side / len) * cl.speed * dt) / trunkSurface(c.a, c.y);
+    }
+    this.placeOnTrunk();
+    if (this.alt < 0.9) this.release(false); // 根元まで降りたら、地面に立つ
+  }
+
   /** 乗っている小人の入力で動く。向きを変えながら前へ進むので、生き物らしい曲がり方になる。 */
   drive(dt, dx, dz, active, input) {
-    const wading = this.alt < 0.3 && this.world.heightAt(this.pos.x, this.pos.z) < this.world.waterY - 0.05;
+    if (this.cling) {
+      this.driveCling(dt, input);
+      return;
+    }
+    const wading = this.alt < 0.3 && this.world.inWater(this.pos.x, this.pos.z);
     let speed = this.def.mountSpeed;
     let turn = 6.5;
     let minR = 0;
@@ -138,6 +203,31 @@ export class Bug {
     this.world.resolve(this.pos, this.def.radius * 0.85, minR);
     this.moving = this.speedNow > 0.4;
     if (this.rolling) this.rollAngle += (this.speedNow * dt) / this.def.ability.ballRadius;
+
+    // 大きな木の幹に向かって進むと、幹につかまる（飛んでいればその高さで、歩いていれば少し押しつづけると根元から）
+    let pushing = false;
+    if (this.def.ability && this.def.ability.cling && active) {
+      const t = this.world.tree;
+      const ox = this.pos.x - t.x;
+      const oz = this.pos.z - t.z;
+      const d = Math.hypot(ox, oz);
+      const touching = d < t.r + 0.3 + this.def.radius * 0.85 + 0.6;
+      const facingTrunk = (ox * Math.sin(this.yaw) + oz * Math.cos(this.yaw)) / d < -0.35;
+      if (touching && facingTrunk) {
+        pushing = true;
+        this.pushT += dt;
+        if (this.alt > 1.2 || this.pushT > 0.4) {
+          const y = this.alt > 1.2 ? this.pos.y : this.world.heightAt(this.pos.x, this.pos.z) + 1.8;
+          this.cling = { a: Math.atan2(ox, oz), y, phi: 0 };
+          this.altVel = 0;
+          this.speedNow = 0;
+          this.pushT = 0;
+          this.placeOnTrunk();
+          this.events.push('cling');
+        }
+      }
+    }
+    if (!pushing) this.pushT = 0;
   }
 
   moveToward(tx, tz, speed, dt) {
@@ -187,7 +277,7 @@ export class Bug {
       return;
     }
     // 走って近づかれたり、近くに飛び降りられたりすると、おどろいて丸くなる
-    if (this.def.curlsWhenScared && !this.isEating && d < 4.6 && (pl.hSpeed > 5.6 || (pl.landed && d < 3.6))) {
+    if (this.def.curlsWhenScared && !this.isEating && d < 4.6 && (pl.hSpeed > 6.8 || (pl.landed && d < 3.6))) {
       this.startle();
       return;
     }
@@ -287,11 +377,17 @@ export class Bug {
     }
     const curled = (this.state === 'curl' && !this.tamed) || this.rolling;
     this.curl = damp(this.curl, curled ? 1 : 0, 9, dt);
-    this.fly = damp(this.fly, this.alt > 0.15 ? 1 : 0, 7, dt);
-    this.pos.y = this.world.heightAt(this.pos.x, this.pos.z) + this.alt;
+    this.fly = damp(this.fly, this.alt > 0.15 && !this.cling ? 1 : 0, 7, dt);
+    this.attackT = Math.max(0, this.attackT - dt / 0.45);
     const g = this.model.group;
-    g.position.copy(this.pos);
-    g.rotation.y = this.yaw;
+    if (this.cling) {
+      g.position.copy(this.pos);
+      g.quaternion.copy(this.clingQ);
+    } else {
+      this.pos.y = this.world.heightAt(this.pos.x, this.pos.z) + this.alt;
+      g.position.copy(this.pos);
+      g.rotation.set(0, this.yaw, 0);
+    }
     this.model.pose({
       curl: this.curl,
       time: ctx.time + this.home.x,
@@ -301,6 +397,7 @@ export class Bug {
       fly: this.fly,
       roll: this.rolling ? this.rollAngle : 0,
       charging: this.state === 'charge' && !this.tamed,
+      attack: Math.sin(Math.PI * (1 - this.attackT)), // 0→1→0 と動く
     });
   }
 }

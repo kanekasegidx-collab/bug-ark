@@ -101,7 +101,7 @@ function makeSky() {
   const haze = new THREE.Color(HAZE);
   const c = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
-    const t = smoothstep(0.02, 0.7, pos.getY(i) / 400);
+    const t = smoothstep(0.0, 0.42, pos.getY(i) / 400); // 低いところから青くして、空を高く見せる
     c.copy(haze).lerp(top, t);
     colors.set([c.r, c.g, c.b], i * 3);
   }
@@ -109,12 +109,33 @@ function makeSky() {
   const sky = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
   sky.renderOrder = -10;
   sky.frustumCulled = false;
+
+  // 高いところに浮かぶ雲（空の高さを感じられるように）。空と一緒にカメラについてくるので、近づいても大きくならない
+  const cloudRng = mulberry32(77);
+  const cloudParts = [];
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2 + cloudRng() * 0.5;
+    const dist = 210 + cloudRng() * 110;
+    const y = 120 + cloudRng() * 90;
+    const size = 26 + cloudRng() * 22;
+    for (let k = 0; k < 4; k++) {
+      const puff = new THREE.IcosahedronGeometry(size * (0.55 + cloudRng() * 0.45), 1);
+      puff.scale(1.5, 0.5, 1);
+      puff.rotateY(a);
+      puff.translate(Math.cos(a) * dist + (k - 1.5) * size * 0.9 * Math.sin(a), y + cloudRng() * size * 0.25, Math.sin(a) * dist - (k - 1.5) * size * 0.9 * Math.cos(a));
+      cloudParts.push(tint(puff, 0xdfe9f2, 0xffffff));
+    }
+  }
+  const clouds = new THREE.Mesh(mergeTinted(cloudParts), new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, depthWrite: false }));
+  clouds.renderOrder = -9;
+  clouds.frustumCulled = false;
+  sky.add(clouds);
   return sky;
 }
 
 function makeTerrain() {
-  const size = 240;
-  const seg = 120;
+  const size = 360;
+  const seg = 150;
   let geo = new THREE.PlaneGeometry(size, size, seg, seg);
   geo.rotateX(-Math.PI / 2);
   geo = geo.toNonIndexed();
@@ -179,20 +200,53 @@ function makeRockGeometry() {
   return tint(geo, 0x7f817c, 0xb0b0a6);
 }
 
+// 大きな木の幹の形（12角形の柱を、上にいくほど細くして、少しでこぼこさせたもの）
+const TRUNK = { top: 11.5, height: 160, sides: 12, rows: 10, lift: 78 };
+const trunkBump = (sin, cos, y) => 0.94 + noise2(sin * 1.6 + 9 + y * 0.02, cos * 1.6 + y * 0.07) * 0.14;
+/** 幹の角（何番目の角か・何段目か）の、中心からの距離 */
+function trunkCorner(i, j) {
+  const v = j / TRUNK.rows;
+  const y = TRUNK.height / 2 - v * TRUNK.height;
+  const th = (i / TRUNK.sides) * Math.PI * 2;
+  return lerp(TRUNK.top, WORLD.tree.r, v) * trunkBump(Math.sin(th), Math.cos(th), y);
+}
+/**
+ * 幹の表面までの距離を返す。虫が幹につかまるときに使う。
+ * angle は幹の中心から見た向き（x = sin, z = cos）、y は世界での高さ。
+ */
+export function trunkSurface(angle, y) {
+  const t = WORLD.tree;
+  const baseY = heightAt(t.x, t.z) - 2;
+  const yLocal = clamp(y - baseY - TRUNK.lift, -TRUNK.height / 2, TRUNK.height / 2);
+  const turn = Math.PI * 2;
+  const u = ((((angle / turn) % 1) + 1) % 1) * TRUNK.sides;
+  const i0 = Math.floor(u) % TRUNK.sides;
+  const i1 = (i0 + 1) % TRUNK.sides;
+  const vr = ((TRUNK.height / 2 - yLocal) / TRUNK.height) * TRUNK.rows;
+  const j0 = Math.min(TRUNK.rows - 1, Math.floor(vr));
+  const g = vr - j0;
+  const ra = lerp(trunkCorner(i0, j0), trunkCorner(i0, j0 + 1), g);
+  const rb = lerp(trunkCorner(i1, j0), trunkCorner(i1, j0 + 1), g);
+  // となり合う2つの角を結ぶ平らな面の上で、その向きにある点までの距離
+  const span = turn / TRUNK.sides;
+  const phi = (u - Math.floor(u)) * span;
+  return (ra * rb * Math.sin(span)) / (ra * Math.sin(phi) + rb * Math.sin(span - phi));
+}
+
 function makeTree(rng) {
   const t = WORLD.tree;
   const parts = [];
-  const trunk = new THREE.CylinderGeometry(11.5, t.r, 160, 12, 10, true);
+  const trunk = new THREE.CylinderGeometry(TRUNK.top, t.r, TRUNK.height, TRUNK.sides, TRUNK.rows, true);
   const tp = trunk.attributes.position;
   for (let i = 0; i < tp.count; i++) {
     const x = tp.getX(i);
     const y = tp.getY(i);
     const z = tp.getZ(i);
     const rr = Math.hypot(x, z) || 1;
-    const k = 0.94 + noise2((x / rr) * 1.6 + 9 + y * 0.02, (z / rr) * 1.6 + y * 0.07) * 0.14;
+    const k = trunkBump(x / rr, z / rr, y);
     tp.setXYZ(i, x * k, y, z * k);
   }
-  trunk.translate(0, 78, 0);
+  trunk.translate(0, TRUNK.lift, 0);
   parts.push(tint(trunk, 0x6b4d33, 0x8a6a48));
   const colliders = [{ x: t.x, z: t.z, r: t.r + 0.3 }];
   // 地面をはう根っこ
@@ -434,6 +488,10 @@ export function createWorld(scene) {
   const sunDir = new THREE.Vector3(0.45, 0.78, 0.36).normalize();
 
   scene.add(makeTerrain());
+  // 高く飛んだときに地面の端が見えないよう、遠くまで続く平らな地面を下に敷いておく
+  const farGround = new THREE.Mesh(new THREE.CircleGeometry(900, 28).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x4f8a3c }));
+  farGround.position.y = -2.6;
+  scene.add(farGround);
   scene.add(makeWater());
 
   const tree = makeTree(rng);
@@ -581,6 +639,7 @@ export function createWorld(scene) {
   const t = WORLD.tree;
   const toCenter = Math.atan2(-t.z, -t.x);
   const mushMat = lowPolyMaterial();
+  const mushrooms = []; // 殴って素材を集められる、大きなキノコ
   for (let i = 0; i < 7; i++) {
     const a = toCenter + (i - 3) * 0.26 + (rng() - 0.5) * 0.12;
     const d = t.r + 6 + rng() * 7;
@@ -594,7 +653,9 @@ export function createWorld(scene) {
     m.castShadow = true;
     m.receiveShadow = true;
     scene.add(m);
-    colliders.push({ x, z, r: capR * 0.34 });
+    const collider = { x, z, r: capR * 0.34 };
+    colliders.push(collider);
+    mushrooms.push({ x, z, mesh: m, collider, capR });
   }
 
   // 落ち葉
@@ -636,9 +697,13 @@ export function createWorld(scene) {
     heightAt,
     isFree,
     inPuddle,
+    /** 水たまりの水に足がつかっているか（低い地面でも、水たまりの外なら水はない） */
+    inWater: (x, z) => inPuddle(x, z, 4) && heightAt(x, z) < p.waterY - 0.05,
     findSpot,
     waterY: p.waterY,
     sun,
+    mushrooms,
+    tree: WORLD.tree,
     /** 円の当たり判定：めり込んでいたら外へ押し出す */
     resolve(pos, radius, minR = 0) {
       for (const c of colliders) {
