@@ -24,8 +24,9 @@
         <dt><kbd>T</kbd> <kbd>G</kbd> <kbd>Y</kbd></dt><dd>待機／追従・呼ぶ・敵へ号令</dd>
         <dt><kbd>1</kbd>〜<kbd>4</kbd></dt><dd>道具を手に持つ</dd>
         <dt><kbd>Q</kbd> クリック</dt><dd>殴る・道具や虫の攻撃</dd>
-        <dt><kbd>C</kbd> <kbd>I</kbd></dt><dd>道具作り・持ち物</dd>
+        <dt><kbd>C</kbd> <kbd>I</kbd> <kbd>L</kbd> <kbd>J</kbd></dt><dd>道具作り・持ち物・仲間の成長・図鑑</dd>
         <dt><kbd>B</kbd></dt><dd>建てる（柵・屋根など）</dd>
+        <dt><kbd>L</kbd> <kbd>J</kbd> <kbd>N</kbd></dt><dd>仲間の成長・図鑑・音の入／切</dd>
         <dt><kbd>X</kbd></dt><dd>木の実を食べる（回復）</dd>
         <dt><kbd>M</kbd></dt><dd>虫の目印を出す／消す</dd>
         <dt><kbd>,</kbd><kbd>.</kbd></dt><dd>視点の感度</dd>
@@ -40,19 +41,23 @@
     <!-- 画面タッチ用の操作（タブレット・スマホで、画面にさわると出る） -->
     <div id="touch" hidden>
       <div id="stick" hidden><i id="stick-nub"></i></div>
-      <div id="menu">
-        <button type="button" id="pause-btn">止める</button>
+      <button type="button" id="menu-btn" aria-label="メニュー">☰ メニュー</button>
+      <div id="sheet" hidden>
         <button type="button" data-tap="KeyI">持ち物</button>
         <button type="button" data-tap="KeyC">作る</button>
         <button type="button" data-tap="KeyB">建てる</button>
-        <button type="button" data-tap="KeyG">口笛</button>
+        <button type="button" data-tap="KeyL">仲間の成長</button>
+        <button type="button" data-tap="KeyJ">虫の図鑑</button>
+        <button type="button" data-tap="KeyG">口笛で呼ぶ</button>
         <button type="button" data-tap="KeyY">号令</button>
+        <button type="button" data-tap="KeyT">待機／追従</button>
+        <button type="button" data-tap="KeyX">木の実を食べる</button>
+        <button type="button" data-tap="KeyM">目印</button>
+        <button type="button" data-tap="KeyN">音の入／切</button>
+        <button type="button" id="pause-btn">一時停止</button>
+        <p class="fine">画面を長押しでも開けます</p>
       </div>
-      <div id="pad">
-        <button type="button" data-hold="ShiftLeft">走る<small>下がる</small></button>
-        <button type="button" data-tap="KeyQ">使う<small>攻撃</small></button>
-        <button type="button" data-hold="Space">ジャンプ<small>上がる</small></button>
-      </div>
+      <button type="button" id="special" data-hold="ShiftLeft" hidden></button>
     </div>
     <div id="labels"></div>
 
@@ -74,6 +79,19 @@
       <p class="fine">数字キーで選ぶ・<kbd>Q</kbd> 置く・<kbd>Z</kbd><kbd>X</kbd> 回す・<kbd>V</kbd> こわす・<kbd>B</kbd> 終わる</p>
     </section>
 
+    <section id="dex" class="panel" hidden aria-label="虫の図鑑">
+      <h2>虫の図鑑</h2>
+      <ul id="dex-list"></ul>
+      <p class="fine"><kbd>J</kbd> で閉じる</p>
+    </section>
+
+    <section id="growth" class="panel" hidden aria-label="仲間の成長">
+      <h2>仲間の成長</h2>
+      <p class="fine" id="growth-note">戦うと経験値がたまり、レベルが上がると ポイントが2つもらえます。</p>
+      <ul id="growth-list"></ul>
+      <p class="fine"><kbd>L</kbd> で閉じる</p>
+    </section>
+
     <section id="craft" class="panel" hidden aria-label="道具を作る">
       <h2>道具を作る</h2>
       <ul id="craft-list"></ul>
@@ -83,7 +101,7 @@
 
   <div id="overlay">
     <div class="card">
-      <p class="eyebrow">ためし版 6 ・ 仮題</p>
+      <p class="eyebrow">ためし版 7 ・ 仮題</p>
       <h1>虫ARK</h1>
       <p class="lead">小人になって、公園の草むらで虫と仲良くなろう。</p>
       <dl class="keys">
@@ -101,9 +119,11 @@
         <output id="sens-out" for="sens">1.0</output>
       </div>
       <button id="start-btn" type="button">はじめる</button>
+      <button id="install-btn" type="button" class="install" hidden>アプリとして入れる（ホーム画面に追加）</button>
+      <p id="install-hint" class="fine" hidden>iPhone・iPad：Safari の画面下（または上）の共有ボタン（□に↑）をおして、「ホーム画面に追加」を選ぶと、アプリとして入れられます。</p>
       <p id="overlay-note" role="status"></p>
       <button id="reset-btn" type="button" class="quiet">記録を消して、最初からやり直す</button>
-      <p class="fine">キーボードとマウス、または画面タッチで遊べます（タッチは、画面の左側で移動、右側をなぞって視点）。持ち物・仲間・建てた物は、このブラウザに自動で保存されます。<kbd>Esc</kbd> で一時停止。くわしい操作は、遊んでいる間も左上に出ています。</p>
+      <p class="fine">キーボードとマウス、または画面タッチで遊べます（タッチ：左側で移動、右側をなぞって視点、タップで使う、2回タップでジャンプ、長押しでメニュー）。持ち物・仲間・建てた物は、このブラウザに自動で保存されます。<kbd>Esc</kbd> で一時停止。くわしい操作は、遊んでいる間も左上に出ています。</p>
     </div>
   </div>
 </div>

@@ -9,9 +9,13 @@ import { Tools, TOOLS, TOOL_ORDER, PUNCH } from './tools.js';
 import { Harvest } from './harvest.js';
 import { Builder, PIECES, PIECE_ORDER } from './build.js';
 import { readSave, writeSave, clearSave } from './save.js';
+import { sanitizeGrowth } from './growth.js';
+import { setupInstall } from './pwa.js';
+import { Dex } from './dex.js';
 import { Environment } from './env.js';
 import { Inventory } from './inventory.js';
 import { Bugs } from './bugs/index.js';
+import { BUG_TYPES } from './bugs/bugTypes.js';
 import { getTamingMethod } from './taming/index.js';
 import { ATTACKS } from './attacks.js';
 import { Hud } from './hud.js';
@@ -77,6 +81,7 @@ function boot() {
     loaded: false, // 前回の記録から始めたか
   };
   const ctx = { player, world, inventory, bugs, pickups, env, time: 0 };
+  const dex = new Dex(); // 虫の図鑑
 
   // ---- 記録の保存と読みこみ（持ち物・仲間・建てた物・小人の場所）----
   function collectSave() {
@@ -86,9 +91,10 @@ function boot() {
       v: 1,
       player: { x: round(at.x), z: round(at.z), hp: Math.round(player.hp) },
       items: Object.fromEntries(ITEM_ORDER.map((id) => [id, inventory.count(id)])),
-      bugs: bugs.list.map((b) => ({ id: b.typeId, tamed: b.tamed, trust: b.tamed ? 1 : round(b.trust), x: round(b.pos.x), z: round(b.pos.z), order: b.order })),
+      bugs: bugs.list.map((b) => ({ id: b.typeId, tamed: b.tamed, trust: b.tamed ? 1 : round(b.trust), g: b.tamed ? b.growth : undefined, x: round(b.pos.x), z: round(b.pos.z), order: b.order })),
       built: builder.placed.map((it) => ({ id: it.id, x: round(it.x), z: round(it.z), yaw: round(it.yaw) })),
       flags: { everRode: state.everRode, everFlew: state.everFlew },
+      dex: dex.toSave(),
       clock: Math.round(env.clock * 100) / 100,
     };
   }
@@ -113,6 +119,8 @@ function boot() {
           b.tamed = true;
           b.trust = 1;
           b.order = rec.order === 'stay' ? 'stay' : 'follow';
+          b.growth = sanitizeGrowth(rec.g); // レベル・ポイント・割り振り
+          b.hp = b.maxHp;
           if (inMap(rec.x, rec.z)) {
             b.pos.x = b.home.x = rec.x;
             b.pos.z = b.home.z = rec.z;
@@ -132,6 +140,7 @@ function boot() {
         player.pos.y = world.heightAt(player.pos.x, player.pos.z);
         if (Number.isFinite(data.player.hp)) player.hp = Math.min(player.maxHp, Math.max(10, data.player.hp));
       }
+      dex.load(data.dex);
       state.everRode = !!(data.flags && data.flags.everRode);
       state.everFlew = !!(data.flags && data.flags.everFlew);
       if (Number.isFinite(data.clock) && data.clock >= 0 && data.clock < 24) env.clock = data.clock;
@@ -168,7 +177,14 @@ function boot() {
   // 画面の案内・ボタンを押したときも、キーを押したのと同じに扱う（タッチ操作のため）
   hud.onKey = (code) => input.press(code);
   hud.bindButtons(input);
+  setupInstall();
+  hud.onSpend = (index, stat) => {
+    const b = bugs.list[index];
+    if (b && b.spendPoint(stat)) sfx.play('eat');
+    hud.growthDirty = true;
+  };
   input.onTouchMode = () => hud.enableTouch();
+  input.onLongPress = () => hud.toggleSheet(true);
   hud.el.pauseBtn.addEventListener('click', () => {
     if (state.running) pause();
   });
@@ -251,7 +267,7 @@ function boot() {
       run();
       if (!state.hintedDrag) {
         state.hintedDrag = true;
-        hud.toast(input.isTouch ? '画面の左側で移動、右側をなぞると視点を回せます' : 'マウスをドラッグすると、視点を回せます');
+        hud.toast(input.isTouch ? '左で移動（端まで倒すと走る）、右をなぞって視点。タップ＝使う・2回タップ＝ジャンプ・長押し＝メニュー' : 'マウスをドラッグすると、視点を回せます');
       }
     } else {
       hud.showOverlay('pause', 'もう一度ボタンを押してください');
@@ -391,6 +407,17 @@ function boot() {
     ctx.time = state.time;
     if (input.wasPressed('KeyI')) hud.toggleInventory();
     if (input.wasPressed('KeyC')) hud.toggleCraft();
+    if (input.wasPressed('KeyL')) hud.toggleGrowth(bugs.list);
+    if (input.wasPressed('KeyJ')) hud.toggleDex(dex);
+    if (input.wasPressed('KeyN')) {
+      sfx.muted = !sfx.muted;
+      hud.toast(sfx.muted ? '音を切った' : '音を入れた');
+    }
+    dex.update(bugs.list, player);
+    for (const ev of dex.events) {
+      if (ev.kind === 'seen') hud.toast(`図鑑に「${BUG_TYPES[ev.id].name}」が載った（Jキーか「虫の図鑑」で見られる）`);
+    }
+    dex.events.length = 0;
     if (input.wasPressed('KeyH')) hud.toggleHelp();
     if (input.wasPressed('KeyM')) {
       state.markers = !state.markers;
@@ -563,6 +590,11 @@ function boot() {
         } else if (ev === 'defeated') {
           sfx.play('ko');
           hud.toast(`${b.def.name}を倒した`, 'good');
+          // 近くにいる仲間にも、経験値がわけられる（とどめを刺した虫は、倒したときにもらい済み）
+          for (const a of bugs.list) {
+            if (a.tamed && !a.dead && a !== b.killedBy && Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z) < 45) a.gainExp(b.def.hp * 0.3);
+          }
+          b.killedBy = null;
           const drop = b.def.drop;
           if (drop && world.isFree(b.pos.x, b.pos.z, 0.3)) pickups.drop(drop, b.pos.x, b.pos.z);
         } else if (ev === 'trapped') {
@@ -577,6 +609,18 @@ function boot() {
           }
         } else if (ev === 'allyHit') {
           sfx.play('hit');
+        } else if (ev === 'allyHurt') {
+          sfx.play('hit');
+        } else if (ev === 'levelUp') {
+          sfx.play('tame');
+          hud.toast(`${b.def.name}がレベル${b.growth.level}になった！（ポイント ${b.growth.points}。Lキーか「仲間の成長」で割り振れる）`, 'good');
+          hud.growthDirty = true;
+        } else if (ev === 'fainted') {
+          sfx.play('ko');
+          hud.toast(`${b.def.name}がひんしで動けなくなった（しばらくすると立ち上がる）`);
+          if (b.mounted) player.dismount();
+        } else if (ev === 'revived') {
+          hud.toast(`${b.def.name}が立ち上がった`, 'good');
         } else if (ev === 'leap') {
           sfx.play('throw');
         } else if (ev === 'angry') {
@@ -616,7 +660,7 @@ function boot() {
       const fz = -Math.cos(rig.yaw);
       let best = 26;
       for (const b of bugs.list) {
-        if (!b.isEnemy || b.alt > 3) continue;
+        if (!b.isEnemy || b.alt > 3 || b.isAsleep) continue;
         const dx = b.pos.x - player.pos.x;
         const dz = b.pos.z - player.pos.z;
         const d = Math.hypot(dx, dz);
@@ -651,6 +695,7 @@ function boot() {
 
     // 近くのものに応じて、できる操作を決める
     const prompts = [];
+    let special = null; // 虫に乗っているときの「特技」ボタン（タッチ用）
     const item = pickups.nearest(player.pos, PICKUP_RANGE);
     if (item) {
       prompts.push({ keyLabel: 'E', text: `${ITEMS[item.id].name}を拾う` });
@@ -684,6 +729,7 @@ function boot() {
         }
         const ability = mount.ability;
         if (ability) prompts.push({ keyLabel: ability.keyLabel, text: ability.text });
+        if (ability) special = { code: ability.keyLabel === 'Space' ? 'Space' : 'ShiftLeft', text: ability.touchText || '特技' };
         if (mount.def.attack) prompts.push({ keyLabel: 'Q', text: mount.def.attack.name });
         if (mount.def.ability && mount.def.ability.cling) {
           const dTree = Math.hypot(mount.pos.x - world.tree.x, mount.pos.z - world.tree.z) - world.tree.r;
@@ -692,7 +738,8 @@ function boot() {
       }
     } else if (nearFriend) {
       const near = nearFriend;
-      if (near.def.rideable) {
+      if (near.isFainted) prompts.push({ hint: `${near.def.name}はひんしで動けない（のこり${Math.ceil(near.faintT)}秒）` });
+      else if (near.def.rideable) {
         prompts.push({ keyLabel: 'R', text: '背中に乗る' });
         if (input.wasPressed('KeyR')) {
           player.rideOn(near);
@@ -742,6 +789,9 @@ function boot() {
     }
     if (!builder.active && nearFoe && fighters.length) prompts.push({ keyLabel: 'Y', text: `仲間を${nearFoe.def.name}に向かわせる` });
     if (!builder.active && player.hp < player.maxHp * 0.7 && inventory.count('berry') > 0) prompts.push({ keyLabel: 'X', text: '木の実を食べる（体力を回復）' });
+    hud.refreshGrowth(bugs.list);
+    hud.setSpecial(special);
+    input.autoRun = !player.isMounted;
     hud.setPrompts(prompts);
     hud.setGuide(guideText(nearWild));
 
@@ -804,7 +854,7 @@ function boot() {
   requestAnimationFrame(frame);
 
   // 動作確認用（開発時にブラウザのコンソールや自動テストから中を見るための窓口）
-  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, applyQuality, run, step, renderer, scene, camera, save, collectSave, env, ctx, attacks: ATTACKS };
+  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, applyQuality, run, step, renderer, scene, camera, save, collectSave, env, ctx, dex, attacks: ATTACKS };
 }
 
 boot();

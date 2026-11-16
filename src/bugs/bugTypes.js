@@ -445,3 +445,38 @@ export const BUG_TYPES = {
     taming: { method: 'knockout', food: 'berry', amount: 4, stunMult: 0.8, sleepSeconds: 20 },
   },
 };
+
+// ---- 実物の大きさにそろえる ----
+// 小人の身長を 1cm と決め、虫は実物の大きさ（鼻先から羽・脚の先までの長さ）にそろえる。
+// 1cm = 1.4 の長さ（小人の背たけ）。モデルの元の長さ（modelLength）に対する倍率を、見た目と当たり判定にまとめてかける。
+// ただし、乗れる虫は、小人よりあまり小さいと乗れないので、最低でも 2.0 の長さにする（そのぶん実物より大きい）。
+export const UNITS_PER_CM = 1.4;
+const MIN_RIDEABLE_LENGTH = 2.0;
+const REAL_SIZE = {
+  //            実物の長さcm, モデルの元の長さ
+  pillbug: [1.2, 2.84],
+  beetle: [6.0, 7.66], // ツノを含む
+  grasshopper: [4.5, 4.31],
+  butterfly: [4.0, 3.86], // はねを広げた前後の長さ
+  ant: [0.7, 2.4],
+  mantis: [8.0, 5.51],
+  snail: [3.0, 3.14],
+  firefly: [1.6, 4.35],
+  spider: [0.9, 3.57], // 脚をふくむ
+  hornet: [3.5, 3.77],
+};
+const SIZED = ['radius', 'labelHeight', 'seatHeight', 'seatForward', 'hitHeight', 'camLift', 'heroRadius'];
+for (const [id, def] of Object.entries(BUG_TYPES)) {
+  const [cm, modelLength] = REAL_SIZE[id];
+  let length = cm * UNITS_PER_CM;
+  if (def.rideable) length = Math.max(length, MIN_RIDEABLE_LENGTH);
+  const k = length / modelLength;
+  // もとの設定値は、この倍率をかける前の「元のモデル」に合わせて決めてある
+  def.realCm = cm; // 実物の長さ
+  def.size = k; // 元のモデルに対する倍率
+  def.lengthUnits = length; // ゲーム内での長さ
+  for (const key of SIZED) if (def[key] != null) def[key] *= k;
+  if (def.camDist != null) def.camDist *= Math.sqrt(k);
+  if (def.attack) def.attack.reach *= k;
+  if (def.ability) for (const key of ['ballRadius', 'standHeight', 'clearRadius']) if (def.ability[key] != null) def.ability[key] *= k;
+}

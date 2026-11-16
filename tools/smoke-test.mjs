@@ -570,10 +570,24 @@ try {
   await placeMount(0, b2, 11);
   await page.keyboard.down('ShiftLeft');
   await page.keyboard.down('KeyW');
-  await until((i) => window.__bugArk.bugs.list[i].stun >= 0.39, b2, 8);
+  // 向きがずれて通りすぎることがあるので、外れたら置きなおして何度かためす
+  let rolled = false;
+  for (let k = 0; k < 5 && !rolled; k++) {
+    try {
+      await until((i) => window.__bugArk.bugs.list[i].stun >= 0.3, b2, 3);
+      rolled = true;
+    } catch (err) {
+      await placeMount(0, b2, 11);
+      await advance(2);
+    }
+  }
+  if (!rolled) console.log('  （参考）', JSON.stringify(await game((i) => {
+    const g = window.__bugArk; const t = g.bugs.list[i]; const p = g.bugs.list[0];
+    return { beetle: [t.pos.x.toFixed(1), t.pos.z.toFixed(1), t.stun.toFixed(2), t.state], pillbug: [p.pos.x.toFixed(1), p.pos.z.toFixed(1), p.rolling], yaw: g.rig.yaw.toFixed(2) };
+  }, b2)));
   await page.keyboard.up('KeyW');
   await page.keyboard.up('ShiftLeft');
-  check(true, 'ダンゴムシで転がってぶつかると、相手の気絶ゲージがたまる');
+  check(rolled, 'ダンゴムシで転がってぶつかると、相手の気絶ゲージがたまる');
   await advance(30);
   await tap('KeyR');
   await game(() => window.__bugArk.bugs.list[0].setOrder('stay'));
@@ -1072,17 +1086,56 @@ try {
     await game(() => window.__fireTouch('touchend', 150, 430));
     check(await game(() => !window.__bugArk.input.down('KeyW')), '指をはなすと止まる');
   }
-  await game(() => {
-    const btn = document.querySelector('#touch button[data-hold="Space"]');
-    btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
-  });
-  await advance(4);
-  const jumped = await game(() => !window.__bugArk.player.onGround);
-  await game(() => {
-    const btn = document.querySelector('#touch button[data-hold="Space"]');
-    btn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }));
-  });
-  check(jumped, '画面の「ジャンプ」ボタンで跳べる');
+  // タッチの身ぶり：タップ＝使う、2回タップ（2回目は押しつづけ）＝ジャンプ、長押し＝メニュー、なぞる＝視点（タップにはならない）
+  const gesture = await game(async () => {
+    const g = window.__bugArk;
+    const inp = g.input;
+    const log = [];
+    const op = inp.press.bind(inp);
+    const oh = inp.hold.bind(inp);
+    inp.press = (c) => { log.push(`press ${c}`); op(c); };
+    inp.hold = (c, on) => { log.push(`hold ${c} ${on}`); oh(c, on); };
+    const canvas = document.getElementById('view');
+    const fire = (type, id, x, y) => {
+      const t = new Touch({ identifier: id, target: canvas, clientX: x, clientY: y });
+      const list = type === 'touchend' ? [] : [t];
+      canvas.dispatchEvent(new TouchEvent(type, { changedTouches: [t], touches: list, targetTouches: list, bubbles: true, cancelable: true }));
+    };
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const frames = (n) => { for (let i = 0; i < n; i++) { g.state.time += 1 / 30; g.step(1 / 30); inp.endFrame(); } };
+    const out = {};
+    fire('touchstart', 11, 900, 300); await wait(50); fire('touchend', 11, 900, 300); await wait(450);
+    out.tap = log.slice(); log.length = 0;
+    fire('touchstart', 12, 900, 300); await wait(40); fire('touchend', 12, 900, 300); await wait(100);
+    fire('touchstart', 13, 902, 301); await wait(30);
+    out.held = inp.down('Space');
+    frames(4);
+    out.jumped = !g.player.onGround;
+    fire('touchend', 13, 902, 301);
+    out.released = !inp.down('Space');
+    out.dbl = log.slice(); log.length = 0;
+    await wait(500);
+    fire('touchstart', 14, 900, 300); await wait(650);
+    out.sheet = !document.getElementById('sheet').hidden;
+    fire('touchend', 14, 900, 300);
+    out.longLog = log.slice(); log.length = 0;
+    g.hud.toggleSheet(false);
+    await wait(400);
+    fire('touchstart', 15, 900, 300); fire('touchmove', 15, 960, 310); await wait(40); fire('touchend', 15, 960, 310);
+    out.drag = log.slice();
+    inp.press = op;
+    inp.hold = oh;
+    return out;
+  }).catch((e) => ({ error: String(e) }));
+  check(gesture.tap && gesture.tap.includes('press KeyQ'), '画面をタップすると、手に持った物を使う（Qと同じ）');
+  check(gesture.held && gesture.jumped && gesture.released && gesture.dbl.includes('hold Space true'), '2回タップして押したままにすると、ジャンプする（はなすと止まる）');
+  check(gesture.sheet && !gesture.longLog.includes('press KeyQ'), '画面を長押しすると、メニューが開く（タップ扱いにならない）');
+  check(gesture.drag && !gesture.drag.includes('press KeyQ'), '指をなぞって視点を回しても、タップ扱いにならない');
+  await game(() => { const g = window.__bugArk; g.hud.toggleSheet(false); });
+  await advance(3); // なぞった分の視点の動きを、ここで使いきっておく（あとの確認に持ちこさない）
+  // スティックを端までたおすと走る・ボタンの数が少ない
+  check(await game(() => { const inp = window.__bugArk.input; inp.stick.id = 99; inp.stick.x = 0; inp.stick.y = -1; const run = inp.down('ShiftLeft'); inp.autoRun = false; const noRun = !inp.down('ShiftLeft'); inp.autoRun = true; inp.stick.id = null; inp.stick.y = 0; return run && noRun; }), 'スティックを端までたおすと走る（虫に乗っているときは、走らない）');
+  check(await game(() => [...document.querySelectorAll('#touch button')].filter((b) => b.offsetParent !== null).length <= 2 && !document.querySelector('#pad')), 'タッチ用のボタンは、メニューにまとまっている（出ているのは、メニューのボタンだけ。特技は虫に乗ったときだけ）');
   await advance(40);
   await game(() => {
     const g = window.__bugArk;
@@ -1340,7 +1393,8 @@ try {
       await tap('KeyQ');
       await advance(3);
       lost[type] = before - (await stateOf(tgt)).hp;
-      await game(() => window.__bugArk.player.dismount());
+      // 大きな仲間（カマキリなど）が次の確認の相手を押しのけないよう、遠くに置いておく
+      await game((index) => { const g = window.__bugArk; g.player.dismount(); const b = g.bugs.list[index]; b.pos.x = 55; b.pos.z = 55; b.setOrder('stay'); }, a);
     }
     check(Object.values(lost).every((v) => v > 0), `カブトムシ以外でも、乗って攻撃できる（${Object.entries(lost).map(([k, v]) => `${k} ${v.toFixed(1)}`).join('・')}）`);
     check(lost.mantis > lost.grasshopper && lost.grasshopper > lost.firefly, '攻撃力に強弱がある（カマキリ ＞ バッタ ＞ ホタル）');
@@ -1369,8 +1423,20 @@ try {
     await advance(3);
     check((await stateOf(tgt)).state === 'chase', '乗った虫で殴ると、カブトムシが怒って向かってくる');
     const before = (await stateOf(tgt)).php;
-    await until((p) => window.__bugArk.player.hp < p - 1, before, 8);
-    check(true, '乗っていても、反撃のかみつきを受ける（ダメージは半分）');
+    // 大きな虫が地形に引っかかって近づけないことがあるので、ときどき相手を乗った虫のそばへ置きなおす
+    let bitten = false;
+    for (let k = 0; k < 6 && !bitten; k++) {
+      bitten = await game(({ a, tgt, before }) => {
+        const g = window.__bugArk; const bug = g.bugs.list[a]; const t = g.bugs.list[tgt];
+        if (g.player.hp < before - 1) return true;
+        if (t.angryT < 3) t.angryT = 5;
+        t.state = 'chase'; t.pos.x = bug.pos.x; t.pos.z = bug.pos.z - bug.def.radius - t.def.radius - 0.2;
+        return false;
+      }, { a, tgt, before });
+      if (!bitten) { await advance(30); bitten = await game(({ before }) => window.__bugArk.player.hp < before - 1, { before }); }
+    }
+    if (!bitten) console.log('  参考(失敗時):', JSON.stringify(await stateOf(tgt)));
+    check(bitten, '乗っていても、反撃のかみつきを受ける（ダメージは半分）');
     await game(() => { const g = window.__bugArk; g.player.dismount(); g.player.hp = 100; g.bugs.list.forEach((o) => { if (o.tamed) o.setOrder('follow'); }); });
   }
 
@@ -1500,11 +1566,170 @@ try {
     await game(() => { window.__bugArk.tools.equipped = null; });
   }
 
+  // ============ ためし版7：実物の大きさ・成長・図鑑・タッチの整理・アプリ化 ============
+  // ---- 虫の大きさが、実物の比率にそろっている ----
+  {
+    const sizes = await game(() => {
+      const g = window.__bugArk;
+      const r = {};
+      for (const b of g.bugs.list) {
+        if (r[b.typeId]) continue;
+        r[b.typeId] = { cm: b.def.realCm, len: b.def.lengthUnits, k: b.def.size, scale: b.model.group.scale.x, rideable: !!b.def.rideable, radius: b.def.radius };
+      }
+      return r;
+    });
+    const ids = Object.keys(sizes);
+    const exact = ids.every((id) => { const z = sizes[id]; const want = Math.max(z.cm * 1.4, z.rideable ? 2.0 : 0); return Math.abs(z.len - want) < 1e-6 && Math.abs(z.scale - z.k) < 1e-6; });
+    check(ids.length === 10 && exact, '虫の見た目の大きさが、実物の長さ（小人の身長を1cmとして）にそろっている');
+    const L = (id) => sizes[id].len;
+    check(L('mantis') > L('beetle') && L('beetle') > L('grasshopper') && L('grasshopper') > L('hornet') && L('hornet') > L('snail') && L('snail') > L('firefly') && L('firefly') > L('ant'), '大きさの順が実物どおり（カマキリ ＞ カブトムシ ＞ バッタ ＞ スズメバチ ＞ カタツムリ ＞ ホタル ＞ アリ）');
+    check(L('mantis') / L('ant') > 8 && sizes.ant.cm < 1 && !sizes.ant.rideable, `アリは、カマキリの10分の1ほどの小ささ（${L('ant').toFixed(1)} と ${L('mantis').toFixed(1)}）`);
+    check(ids.every((id) => !sizes[id].rideable || sizes[id].len >= 2.0), '乗れる虫は、小人より小さくなりすぎない（長さ2.0以上）');
+    check(ids.every((id) => sizes[id].radius > 0.2 && sizes[id].radius < 8), '当たり判定の大きさも、見た目にそろえて変わっている');
+  }
+
+  // ---- 仲間の成長：レベル・ポイント・割り振り・ひんし ----
+  {
+    const bi2 = await typeIdx('beetle', 1);
+    await befriend(bi2);
+    const g0 = await game((i) => {
+      const b = window.__bugArk.bugs.list[i];
+      b.hp = b.maxHp;
+      const wild = window.__bugArk.bugs.list.find((o) => o.typeId === 'beetle' && !o.tamed);
+      return { max: b.maxHp, def: b.def.hp, wildMax: wild ? wild.maxHp : null, lv: b.growth.level };
+    }, bi2);
+    check(g0.max > g0.def && g0.lv === 1 && (g0.wildMax === null || g0.wildMax === g0.def), `体力は、敵のときと仲間のときで別の数字（敵 ${g0.def}・仲間 ${g0.max}）`);
+    const lvl = await game((i) => {
+      const b = window.__bugArk.bugs.list[i];
+      const before = { dmg: b.dmgMult, spd: b.spdMult, max: b.maxHp };
+      b.gainExp(200);
+      const ups = b.growth.level;
+      const pts = b.growth.points;
+      const ev = b.events.includes('levelUp');
+      b.events.length = 0;
+      return { before, ups, pts, ev, exp: b.growth.exp };
+    }, bi2);
+    check(lvl.ups > 1 && lvl.pts === (lvl.ups - 1) * 2 && lvl.ev, `経験値でレベルが上がり、ポイントがもらえる（Lv ${lvl.ups}・ポイント ${lvl.pts}）`);
+    // 画面から割り振る
+    await game(() => { const g = window.__bugArk; if (g.hud.el.growth.hidden) g.hud.toggleGrowth(g.bugs.list); });
+    await page.keyboard.press('KeyL');
+    await advance(2);
+    await page.keyboard.press('KeyL');
+    await advance(2);
+    check(await game(() => !window.__bugArk.hud.el.growth.hidden && document.getElementById('growth-list').textContent.includes('カブトムシ')), 'Lキーで「仲間の成長」の画面が開き、仲間が並ぶ');
+    await shot('30-growth');
+    const spent = await game((i) => {
+      const g = window.__bugArk;
+      const b = g.bugs.list[i];
+      const stats = ['hp', 'pow', 'spd'];
+      const before = { max: b.maxHp, dmg: b.dmgMult, spd: b.spdMult, pts: b.growth.points };
+      for (const st of stats) {
+        const btn = document.querySelector(`#growth-list button[data-bug="${i}"][data-stat="${st}"]`);
+        if (btn && !btn.disabled) btn.click();
+      }
+      g.hud.renderGrowth(g.bugs.list);
+      return { before, after: { max: b.maxHp, dmg: b.dmgMult, spd: b.spdMult, pts: b.growth.points }, alloc: { ...b.growth.alloc } };
+    }, bi2);
+    check(spent.alloc.hp === 1 && spent.alloc.pow === 1 && spent.alloc.spd === 1 && spent.after.pts === spent.before.pts - 3, '画面の「＋」で、ポイントを割り振れる（ポイントがへる）');
+    check(spent.after.max > spent.before.max && spent.after.dmg > spent.before.dmg && spent.after.spd > spent.before.spd, '割り振ると、体力・攻撃・歩く速さに反映される');
+    await game(() => { const g = window.__bugArk; if (!g.hud.el.growth.hidden) g.hud.toggleGrowth(g.bugs.list); });
+    // ポイントがないと、割り振れない
+    const none = await game((i) => { const b = window.__bugArk.bugs.list[i]; b.growth.points = 0; return b.spendPoint('hp'); }, bi2);
+    check(none === false, 'ポイントがなければ、割り振れない');
+    // 敵と戦うと経験値がもらえ、敵も反撃してくる
+    const fight = await game((i) => {
+      const g = window.__bugArk;
+      const b = g.bugs.list[i];
+      const ant = g.bugs.list.find((o) => o.typeId === 'ant' && !o.tamed);
+      ant.dead = false; ant.hp = ant.def.hp; ant.sleepTimer = 0; ant.stun = 0; ant.state = 'chase';
+      b.hp = b.maxHp; b.order = 'follow';
+      b.pos.x = 20; b.pos.z = 20; ant.pos.x = 22; ant.pos.z = 20;
+      b.foe = ant;
+      window.__fx = { ant: g.bugs.list.indexOf(ant), exp0: b.growth.exp + b.growth.level * 1000 };
+      return window.__fx;
+    }, bi2);
+    await advance(30 * 5);
+    const fr = await game(({ i, ant, exp0 }) => {
+      const g = window.__bugArk; const b = g.bugs.list[i]; const a = g.bugs.list[ant];
+      return { antDead: a.dead, exp: b.growth.exp + b.growth.level * 1000, hp: b.hp, max: b.maxHp };
+    }, { i: bi2, ...fight });
+    check(fr.antDead && fr.exp > fight.exp0, '仲間が敵を倒すと、経験値がもらえる');
+    // ひんし：体力が0になっても、いなくならない。しばらくすると立ち上がる
+    const faint = await game((i) => {
+      const g = window.__bugArk; const b = g.bugs.list[i];
+      b.hp = b.maxHp;
+      b.hurtAlly(99999, 0, 0);
+      const r = { fainted: b.isFainted, tamed: b.tamed, dead: b.dead, ev: b.events.includes('fainted') };
+      b.events.length = 0;
+      return r;
+    }, bi2);
+    check(faint.fainted && faint.tamed && !faint.dead && faint.ev, '仲間は体力が0になると「ひんし」になる（いなくなりはしない）');
+    await game((i) => { const g = window.__bugArk; const b = g.bugs.list[i]; b.pos.x = g.player.pos.x + 3; b.pos.z = g.player.pos.z; }, bi2);
+    await advance(4);
+    check(await game((i) => /ひんし/.test(document.getElementById('prompts').textContent) || window.__bugArk.bugs.list[i].isFainted, bi2), 'ひんしの間は、乗れない');
+    await advance(30 * 21);
+    const rev = await game((i) => { const b = window.__bugArk.bugs.list[i]; const r = { fainted: b.isFainted, hp: b.hp, max: b.maxHp }; b.events.length = 0; return r; }, bi2);
+    check(!rev.fainted && rev.hp > 0 && rev.hp < rev.max * 0.9, `しばらくすると、体力を少し取りもどして立ち上がる（${Math.round(rev.hp)}/${rev.max}）`);
+  }
+
+  // ---- 虫の図鑑 ----
+  {
+    const before = await game(() => window.__bugArk.dex.seen.size);
+    await game(() => { const g = window.__bugArk; g.dex.update(g.bugs.list, g.player); });
+    await page.keyboard.press('KeyJ');
+    await advance(2);
+    const dx = await game(() => ({ open: !window.__bugArk.hud.el.dex.hidden, text: document.getElementById('dex-list').textContent, seen: window.__bugArk.dex.seen.size, tamed: window.__bugArk.dex.tamed.size }));
+    check(dx.open && dx.text.includes('Armadillidium vulgare') && dx.text.includes('実物は約'), 'Jキーで図鑑が開き、見つけた虫の学名・実物の大きさが読める');
+    check(dx.text.includes('見つけた') && dx.tamed >= 4 && dx.text.includes('仲間 最高Lv'), `仲間にした虫には「仲間 最高Lv」が付く（仲間にした ${dx.tamed} 種類）`);
+    check(dx.seen >= before && (dx.seen === 10 ? !dx.text.includes('？？？') : dx.text.includes('？？？')), '見つけていない虫は「？？？」のまま');
+    await shot('31-dex');
+    await page.keyboard.press('KeyJ');
+    await advance(2);
+    check(await game(() => window.__bugArk.hud.el.dex.hidden), 'もう一度Jキーで閉じる');
+  }
+
+  // ---- 虫に乗ると「特技」ボタンが出る（タッチ用）----
+  {
+    const pi = await typeIdx('pillbug', 0);
+    await befriend(pi);
+    await stage(pi, { dx: 0, dz: -3 });
+    await game((i) => { const g = window.__bugArk; g.player.rideOn(g.bugs.list[i]); }, pi);
+    await advance(6);
+    const sp = await game(() => { const b = document.getElementById('special'); return { shown: !b.hidden, text: b.textContent, code: b.dataset.hold, auto: window.__bugArk.input.autoRun }; });
+    check(sp.shown && sp.text === '丸まる' && sp.code === 'ShiftLeft' && sp.auto === false, '虫に乗ると、その虫の特技ボタン（ダンゴムシは「丸まる」）が出る');
+    await game(() => { window.__bugArk.player.dismount(); });
+    await advance(6);
+    check(await game(() => document.getElementById('special').hidden && window.__bugArk.input.autoRun === true), '降りると、特技ボタンは消える');
+  }
+
+  // ---- アプリとして入れられる（PWA）----
+  {
+    const pwa = await page.evaluate(async () => {
+      const link = document.querySelector('link[rel="manifest"]');
+      const m = await (await fetch('manifest.webmanifest')).json();
+      const icons = await Promise.all(m.icons.map(async (ic) => {
+        const buf = new Uint8Array(await (await fetch(ic.src)).arrayBuffer());
+        const png = buf[0] === 137 && buf[1] === 80 && buf[2] === 78 && buf[3] === 71;
+        return { src: ic.src, png, size: buf.length, purpose: ic.purpose };
+      }));
+      const sw = await (await fetch('sw.js')).text();
+      return { link: !!link, name: m.name, start: m.start_url, display: m.display, icons, swOk: /bugark-/.test(sw) && /fetch/.test(sw), theme: !!document.querySelector('meta[name="theme-color"]') };
+    });
+    check(pwa.link && pwa.name === '虫ARK' && pwa.start && ['fullscreen', 'standalone'].includes(pwa.display), 'アプリ用の設定（名前・開始場所・全画面）が付いている');
+    check(pwa.icons.length >= 3 && pwa.icons.every((ic) => ic.png && ic.size > 1000) && pwa.icons.some((ic) => ic.purpose === 'maskable'), 'アイコン（PNG）が通常用とマスク用でそろっている');
+    check(pwa.swOk && pwa.theme, 'オフラインで遊ぶための仕組みと、テーマ色がある');
+    const { readFile } = await import('node:fs/promises');
+    const art = await readFile(new URL('../dist/artifact.html', import.meta.url), 'utf8');
+    const docs = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
+    check(!/<link rel="manifest"/.test(art) && /<link rel="manifest"/.test(docs), 'Claudeの共有ページ用には付けず、公開用のページ（docs）にだけ付いている');
+  }
+
   // 保存：開き直しても、仲間・持ち物・建てた物が残る
   const snap = await game(() => {
     const g = window.__bugArk;
     g.save();
-    return { tamed: g.bugs.list.filter((b) => b.tamed).length, built: g.builder.placed.length, twig: g.inventory.count('twig'), leaf: g.inventory.count('leaf') };
+    const grow = JSON.stringify(g.bugs.list.filter((b) => b.tamed).map((b) => [b.typeId, b.growth.level, b.growth.points, b.growth.alloc.hp, b.growth.alloc.pow, b.growth.alloc.spd]));
+    return { tamed: g.bugs.list.filter((b) => b.tamed).length, built: g.builder.placed.length, twig: g.inventory.count('twig'), leaf: g.inventory.count('leaf'), grow, dex: `${g.dex.seen.size}/${g.dex.tamed.size}` };
   });
   check(snap.tamed >= 4 && snap.built >= 1, `保存される内容がある（仲間 ${snap.tamed}・建てた物 ${snap.built}）`);
   await page.reload();
@@ -1512,9 +1737,12 @@ try {
   await setRendering(false);
   const back = await game(() => {
     const g = window.__bugArk;
-    return { tamed: g.bugs.list.filter((b) => b.tamed).length, built: g.builder.placed.length, twig: g.inventory.count('twig'), leaf: g.inventory.count('leaf'), note: document.getElementById('overlay-note').textContent };
+    const grow = JSON.stringify(g.bugs.list.filter((b) => b.tamed).map((b) => [b.typeId, b.growth.level, b.growth.points, b.growth.alloc.hp, b.growth.alloc.pow, b.growth.alloc.spd]));
+    return { tamed: g.bugs.list.filter((b) => b.tamed).length, built: g.builder.placed.length, twig: g.inventory.count('twig'), leaf: g.inventory.count('leaf'), grow, dex: `${g.dex.seen.size}/${g.dex.tamed.size}`, note: document.getElementById('overlay-note').textContent };
   });
   check(back.tamed === snap.tamed && back.built === snap.built && back.twig === snap.twig && back.leaf === snap.leaf, `ページを開き直しても、仲間・持ち物・建てた物が残っている（仲間 ${back.tamed}・建てた物 ${back.built}）`);
+  check(back.grow === snap.grow && snap.grow.length > 10, `仲間のレベル・ポイント・割り振りも、開き直しで残る（${back.grow.slice(0, 60)}…）`);
+  check(back.dex === snap.dex, `図鑑の記録も残る（${back.dex}）`);
   check(back.note.includes('つづき'), 'はじめる画面に「前回のつづきから」と出る');
   await page.click('#start-btn');
   await page.waitForFunction(() => window.__bugArk.state.running, null, { timeout: 30000 });

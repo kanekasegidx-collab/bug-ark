@@ -203,7 +203,7 @@ export class Tools {
       const d = Math.hypot(dx, dz);
       if (d > reach + b.def.radius || d < 1e-3 || (dx * fx + dz * fz) / d < 0.3) continue;
       // 高さがはなれすぎている相手（空高く飛んでいるとき、地上の相手）には届かない
-      if (Math.abs(b.pos.y + b.def.hitHeight - (bug.pos.y + bug.def.hitHeight)) > 2.6 + b.def.radius * 0.5) continue;
+      if (Math.abs(b.pos.y + b.def.hitHeight - (bug.pos.y + bug.def.hitHeight)) > 2.6 + (b.def.radius + bug.def.radius) * 0.5) continue; // 大きな虫は、地面の小さな虫にも届く
       this.applyHit(b, atk.id, ctx);
       this.shove(b, dx / d, dz / d, 1.6);
       hitAny = true;
@@ -254,7 +254,8 @@ export class Tools {
     const from = ctx.player.mount || ctx.player;
     const wasAsleep = bug.isAsleep;
     getTamingMethod(bug.def).onHit(bug, toolId, ctx);
-    bug.takeDamage(HIT_DAMAGE[toolId] ?? 1, from.pos.x, from.pos.z, !wasAsleep && bug.isAsleep);
+    const by = ctx.player.mount || null; // 乗っている虫の攻撃なら、その虫が経験値をもらう
+    bug.takeDamage((HIT_DAMAGE[toolId] ?? 1) * (by ? by.dmgMult : 1), from.pos.x, from.pos.z, !wasAsleep && bug.isAsleep, by);
     this.events.push({ type: 'hit', bug, id: toolId });
   }
 

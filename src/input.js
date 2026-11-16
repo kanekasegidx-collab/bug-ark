@@ -28,7 +28,10 @@ export class Input {
     this.onStick = null; // 移動スティックの表示を更新するために呼ばれる
     this.held = new Set(); // 画面のボタンで押しっぱなしにしているキー
     this.stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 }; // 左側をさわって動かす、移動スティック
-    this.look = { id: null, x: 0, y: 0 }; // 右側をなぞって、視点を回す
+    this.look = { id: null, x: 0, y: 0, t0: 0, travel: 0, timer: 0, long: false, dbl: false }; // 右側をなぞって、視点を回す（タップ・2回タップ・長押しも見わける）
+    this.lastTap = { t: 0, x: 0, y: 0 };
+    this.onLongPress = null; // 画面を長押ししたとき（メニューを開く）に呼ばれる
+    this.autoRun = true; // スティックを端までたおすと走る（虫に乗っているときは切る）
     this.setupTouch(canvas);
     this.loadSensitivity();
 
@@ -93,6 +96,9 @@ export class Input {
   setupTouch(canvas) {
     const STICK_RANGE = 58; // スティックを最大までたおす距離（画面上の長さ）
     const LOOK_SCALE = 2.6; // 指でなぞった長さを、マウスの移動量に直す倍率
+    const LONG_MS = 480; // これ以上さわりつづけると「長押し」
+    const LONG_MOVE = 14; // 長押し・タップとみなす、指の動きの上限（画面上の長さ）
+    const TAP_MS = 260; // これより短くはなすと「タップ」
     window.addEventListener('touchstart', () => {
       if (this.isTouch) return;
       this.isTouch = true;
@@ -106,7 +112,21 @@ export class Input {
           Object.assign(this.stick, { id: t.identifier, ox: t.clientX, oy: t.clientY, x: 0, y: 0 });
           if (this.onStick) this.onStick(this.stick, true);
         } else if (this.look.id === null) {
-          Object.assign(this.look, { id: t.identifier, x: t.clientX, y: t.clientY });
+          const now = performance.now();
+          const near = Math.hypot(t.clientX - this.lastTap.x, t.clientY - this.lastTap.y) < 60;
+          const dbl = now - this.lastTap.t < 340 && near;
+          Object.assign(this.look, { id: t.identifier, x: t.clientX, y: t.clientY, t0: now, travel: 0, long: false, dbl });
+          clearTimeout(this.look.timer);
+          // 2回タップの2回目：押しているあいだ、ジャンプ（飛べる虫なら上昇）
+          if (dbl) this.hold('Space', true);
+          else {
+            this.look.timer = setTimeout(() => {
+              if (this.look.id === t.identifier && this.look.travel < LONG_MOVE) {
+                this.look.long = true;
+                if (this.onLongPress) this.onLongPress();
+              }
+            }, LONG_MS);
+          }
         }
       }
     };
@@ -125,6 +145,7 @@ export class Input {
           this.stick.y = y;
           if (this.onStick) this.onStick(this.stick, true);
         } else if (t.identifier === this.look.id) {
+          this.look.travel += Math.hypot(t.clientX - this.look.x, t.clientY - this.look.y);
           this.lookDX += (t.clientX - this.look.x) * LOOK_SCALE;
           this.lookDY += (t.clientY - this.look.y) * LOOK_SCALE;
           this.look.x = t.clientX;
@@ -138,6 +159,14 @@ export class Input {
           Object.assign(this.stick, { id: null, x: 0, y: 0 });
           if (this.onStick) this.onStick(this.stick, false);
         } else if (t.identifier === this.look.id) {
+          clearTimeout(this.look.timer);
+          const quick = performance.now() - this.look.t0 < TAP_MS && this.look.travel < LONG_MOVE;
+          if (this.look.dbl) this.hold('Space', false);
+          else if (quick && !this.look.long && e.type === 'touchend') {
+            // ちょんと触れた：手に持った物を使う・攻撃する
+            this.press('KeyQ');
+            this.lastTap = { t: performance.now(), x: t.clientX, y: t.clientY };
+          }
           this.look.id = null;
         }
       }
@@ -230,6 +259,8 @@ export class Input {
 
   down(code) {
     if (this.keys.has(code) || this.held.has(code)) return true;
+    // スティックを端までたおすと走る
+    if ((code === 'ShiftLeft' || code === 'ShiftRight') && this.autoRun && this.stick.id !== null && Math.hypot(this.stick.x, this.stick.y) > 0.93) return true;
     // 移動スティックは、たおした向きを W・A・S・D に直して伝える
     if (this.stick.id !== null) {
       const T = 0.38;

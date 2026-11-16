@@ -10,6 +10,7 @@ export const ABILITIES = {
   roll: {
     keyLabel: 'Shift',
     text: '丸まって転がる（ぶつかると攻撃）',
+    touchText: '丸まる',
     control(bug, dt, input, { wading }) {
       const want = (input.down('ShiftLeft') || input.down('ShiftRight')) && !wading;
       if (want !== bug.rolling) {
@@ -25,6 +26,7 @@ export const ABILITIES = {
     airborne: true, // 空中にいられる（落ちるかどうかは、control が決める）
     keyLabel: 'Space',
     text: '飛ぶ（押している間、上がる。Shiftで急いで降りる）',
+    touchText: '飛ぶ',
     control(bug, dt, input) {
       const a = bug.def.ability;
       const up = input.down('Space');
@@ -43,6 +45,7 @@ export const ABILITIES = {
     airborne: true, // 空中にいられる（落ちるかどうかは、control が決める）
     keyLabel: 'Space',
     text: '大ジャンプ',
+    touchText: 'ジャンプ',
     control(bug, dt, input) {
       const a = bug.def.ability;
       if (bug.alt <= 0 && input.wasPressed('Space')) {
@@ -63,6 +66,7 @@ export const ABILITIES = {
     airborne: true, // 空中にいられる（落ちるかどうかは、control が決める）
     keyLabel: 'Space',
     text: 'ひらひら飛ぶ（Spaceで上がる・Shiftで下がる。はなしても落ちない）',
+    touchText: '上がる',
     control(bug, dt, input) {
       const a = bug.def.ability;
       const up = input.down('Space');
@@ -79,6 +83,7 @@ export const ABILITIES = {
   shell: {
     keyLabel: 'Shift',
     text: '殻にこもって身を守る（押している間）',
+    touchText: '殻にこもる',
     control(bug, dt, input) {
       bug.shelled = input.down('ShiftLeft') || input.down('ShiftRight');
       return bug.shelled ? { speed: 0, turn: 0 } : null;

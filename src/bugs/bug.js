@@ -5,6 +5,7 @@ import { trunkSurface } from '../world.js';
 import { BUG_TYPES } from './bugTypes.js';
 import { ABILITIES } from './abilities.js';
 import { getTamingMethod } from '../taming/index.js';
+import { newGrowth, allyMaxHp, damageMult, speedMult, addExp, FAINT_SECONDS, REVIVE_RATIO } from '../growth.js';
 
 const _v = new THREE.Vector3();
 const _m = new THREE.Matrix4();
@@ -58,6 +59,9 @@ export class Bug {
     this.dead = false; // 倒されて、いなくなっているか
     this.respawnT = 0; // また出てくるまでの残り時間
     this.biteCooldown = 0;
+    // 仲間になってからの成長（growth.js）。体力は、仲間になると「もとの体力×倍率＋成長」になる
+    this.growth = newGrowth();
+    this.faintT = 0; // ひんしで動けない残り時間
     this.pounceT = 0; // とびかかっている残り時間
     this.pounceCooldown = 0;
     if (this.def.hostile && this.def.hostile.flies) this.alt = this.def.hostile.cruise; // 空を飛ぶ敵は、最初から浮いている
@@ -90,6 +94,7 @@ export class Bug {
     this.events = [];
 
     // はじまる前の画面でも正しい場所に見えるよう、最初に位置を合わせておく
+    this.model.group.scale.setScalar(this.def.size); // 実物の大きさにそろえる
     this.model.group.position.copy(this.pos);
     this.model.group.rotation.y = this.yaw;
     scene.add(this.model.group);
@@ -98,6 +103,65 @@ export class Bug {
   /** いま、小人と戦う気でいる野生の虫か（襲ってくる気性の虫、または、たたかれて怒っている虫） */
   get isEnemy() {
     return !this.tamed && !this.dead && !!(this.def.hostile || this.angryT > 0);
+  }
+
+  /** 体力の上限。仲間になると、成長に応じた別の数字になる */
+  get maxHp() {
+    return this.tamed ? allyMaxHp(this.def, this.growth) : this.def.hp;
+  }
+
+  get dmgMult() {
+    return this.tamed ? damageMult(this.growth) : 1;
+  }
+
+  get spdMult() {
+    return this.tamed ? speedMult(this.growth) : 1;
+  }
+
+  /** ひんし：体力がなくなって、しばらく動けない（仲間はいなくならない） */
+  get isFainted() {
+    return this.faintT > 0;
+  }
+
+  /** 経験値をもらう（仲間だけ）。レベルが上がったら 'levelUp' の知らせを出す */
+  gainExp(amount) {
+    if (!this.tamed || this.dead) return;
+    const ups = addExp(this.growth, amount);
+    if (ups > 0) {
+      this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.25); // レベルが上がると、少し元気になる
+      this.events.push('levelUp');
+    }
+  }
+
+  /** ポイントを割り振る。できたら true */
+  spendPoint(stat) {
+    const g = this.growth;
+    if (!this.tamed || g.points <= 0 || !(stat in g.alloc)) return false;
+    const before = this.maxHp;
+    g.alloc[stat] += 1;
+    g.points -= 1;
+    this.hp += this.maxHp - before; // 上限がふえたぶん、体力もふえる
+    return true;
+  }
+
+  /** 仲間が敵にやられる。体力が0になると「ひんし」になる（乗っていたら、降ろされる） */
+  hurtAlly(amount, fromX, fromZ) {
+    if (!this.tamed || this.faintT > 0 || this.dead) return false;
+    this.hp = Math.max(0, this.hp - amount * (this.shelled ? 0 : 1) * (this.curl > 0.5 ? 0.5 : 1));
+    const dx = this.pos.x - fromX;
+    const dz = this.pos.z - fromZ;
+    const d = Math.hypot(dx, dz) || 1;
+    this.pos.x += (dx / d) * 0.6;
+    this.pos.z += (dz / d) * 0.6;
+    this.world.resolve(this.pos, this.def.radius * 0.85);
+    this.events.push('allyHurt');
+    if (this.hp <= 0) {
+      this.faintT = FAINT_SECONDS;
+      this.foe = null;
+      this.events.push('fainted');
+      return true;
+    }
+    return false;
   }
 
   get isCurled() {
@@ -159,11 +223,13 @@ export class Bug {
    *   丸まっている間は、ダメージが半分
    *   襲ってくる気性の虫・反撃する虫は、攻撃した相手に向かってくる。こわがりな虫は、逃げる
    */
-  takeDamage(amount, fromX, fromZ, nonLethal = false) {
+  takeDamage(amount, fromX, fromZ, nonLethal = false, by = null) {
     if (this.dead || this.tamed) return;
     if (this.state === 'curl' || this.curl > 0.5) amount *= 0.5;
+    const hpBefore = this.hp;
     this.hp -= amount;
     if (nonLethal) this.hp = Math.max(this.hp, 1); // 気絶させた一撃では、倒してしまわない
+    if (by) by.gainExp(Math.max(0, hpBefore - Math.max(0, this.hp)) * 0.7); // 当てたぶんだけ、経験値
     // 攻撃された向きに、少しのけぞる
     const dx = this.pos.x - fromX;
     const dz = this.pos.z - fromZ;
@@ -196,6 +262,8 @@ export class Bug {
       this.foe = null;
       this.releaseTrap();
       this.events.push('defeated');
+      this.killedBy = by;
+      if (by) by.gainExp(this.def.hp * 0.8); // とどめを刺した虫には、ボーナス
     } else {
       this.events.push('hurt');
     }
@@ -372,7 +440,7 @@ export class Bug {
       if (this.alt === 0) this.altVel = 0;
     }
     const wading = this.alt < 0.3 && this.world.inWater(this.pos.x, this.pos.z);
-    let speed = this.def.mountSpeed;
+    let speed = this.def.mountSpeed * this.spdMult;
     let turn = 6.5;
     let minR = 0;
     const ability = this.ability;
@@ -559,7 +627,7 @@ export class Bug {
     const d = Math.hypot(dx, dz);
     if (this.isEating) return;
     // 敵と戦う（「待機」の指示のときは戦わない。高く飛んでいる敵には届かない）
-    if (this.foe && (this.foe.dead || this.order === 'stay' || !this.def.combat || d > 42 || this.foe.alt > 3)) this.foe = null;
+    if (this.foe && (this.foe.dead || this.order === 'stay' || !this.def.combat || d > 42 || this.foe.alt > 3 || this.foe.isAsleep)) this.foe = null;
     if (this.foe) {
       const foe = this.foe;
       const fx = foe.pos.x - this.pos.x;
@@ -567,14 +635,22 @@ export class Bug {
       const fd = Math.hypot(fx, fz);
       this.foeCooldown = Math.max(0, this.foeCooldown - dt);
       if (fd > this.def.radius + foe.def.radius + 0.5) {
-        this.moveToward(foe.pos.x, foe.pos.z, this.def.followSpeed, dt);
+        this.moveToward(foe.pos.x, foe.pos.z, this.def.followSpeed * this.spdMult, dt);
       } else {
         this.yaw = angleDamp(this.yaw, Math.atan2(fx, fz), 8, dt);
         if (this.foeCooldown <= 0) {
           this.foeCooldown = this.def.combat.cooldown;
           this.attackT = 1;
-          foe.takeDamage(this.def.combat.damage, this.pos.x, this.pos.z);
+          foe.takeDamage(this.def.combat.damage * this.dmgMult, this.pos.x, this.pos.z, false, this);
           this.events.push('allyHit');
+        }
+        // 敵も、戦っている相手に反撃する（眠っている・気絶している敵はしない）
+        const cfg = foe.def.hostile || foe.def.retaliate;
+        if (cfg && !foe.dead && !foe.isAsleep && foe.biteCooldown <= 0) {
+          foe.biteCooldown = cfg.cooldown;
+          foe.attackT = 1;
+          foe.events.push('bite');
+          this.hurtAlly(cfg.damage * 0.6, foe.pos.x, foe.pos.z);
         }
       }
       return;
@@ -595,7 +671,7 @@ export class Bug {
     if (d > near + 1.1) this.following = true;
     if (d < near) this.following = false;
     if (this.following) {
-      const speed = Math.min(this.def.followSpeed, Math.max(1.5, (d - near + 0.5) * 2.6));
+      const speed = Math.min(this.def.followSpeed * this.spdMult, Math.max(1.5, (d - near + 0.5) * 2.6));
       this.moveToward(pl.pos.x, pl.pos.z, speed, dt);
     }
   }
@@ -634,7 +710,22 @@ export class Bug {
       }
       return;
     }
-    if (!this.mounted) {
+    if (this.tamed && this.faintT > 0) {
+      // ひんし：その場で倒れて動けない。時間がたつと、体力をすこし取りもどして立ち上がる
+      this.faintT -= dt;
+      this.foe = null;
+      this.moving = false;
+      this.speedNow = 0;
+      this.rolling = false;
+      if (this.faintT <= 0) {
+        this.faintT = 0;
+        this.hp = Math.max(1, Math.round(this.maxHp * REVIVE_RATIO));
+        this.events.push('revived');
+      }
+    } else if (this.tamed && !this.foe && this.hp < this.maxHp) {
+      this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.012 * dt); // 戦っていなければ、すこしずつ回復
+    }
+    if (!this.mounted && !(this.tamed && this.faintT > 0)) {
       this.moving = false;
       this.speedNow = 0;
       if (this.tamed) this.updateTamed(dt, ctx);
@@ -666,6 +757,7 @@ export class Bug {
         this.stun = 0;
         this.sleepTimer = 0;
         this.order = 'follow';
+        this.hp = this.maxHp; // 仲間になると、成長に合わせた体力にそろえる
         this.trapTimer = 0;
         this.calming = false;
         this.lure = null;
@@ -694,7 +786,7 @@ export class Bug {
       time: ctx.time + this.home.x,
       moving: this.moving,
       eating: this.isEating,
-      asleep: this.isAsleep,
+      asleep: this.isAsleep || this.faintT > 0,
       fly: this.fly,
       roll: this.rolling ? this.rollAngle : 0,
       charging: this.state === 'chase' && !this.tamed && !!this.def.retaliate,

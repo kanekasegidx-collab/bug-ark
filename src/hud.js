@@ -1,4 +1,5 @@
 // 画面の表示（操作の案内・持ち物・道具作り・虫の名札と目印・お知らせ）
+import { STATS, MAX_LEVEL, expToNext } from './growth.js';
 import { ITEMS, ITEM_ORDER, RECIPES } from './items.js';
 import { TOOLS } from './tools.js';
 import { PIECES, PIECE_ORDER } from './build.js';
@@ -16,7 +17,12 @@ function codeOfLabel(label) {
 
 /** 名札の下段に出す内容を、虫の状態から決める。key は「内容が変わったか」の判定に使う。 */
 function labelState(bug) {
-  if (bug.tamed) return { key: `tamed-${bug.order}`, tamed: true, text: bug.order === 'stay' ? 'なかま・待機' : 'なかま' };
+  if (bug.tamed) {
+    const hp = Math.max(0, Math.round((bug.hp / bug.maxHp) * 100));
+    const lv = bug.growth.level;
+    const text = bug.isFainted ? `ひんし のこり${Math.ceil(bug.faintT)}秒` : `なかま Lv${lv}${bug.order === 'stay' ? '・待機' : ''}`;
+    return { key: `tamed-${bug.order}-${lv}-${hp}-${bug.isFainted ? Math.ceil(bug.faintT) : 0}`, tamed: true, text, hp: hp < 100 || bug.isFainted ? hp : undefined };
+  }
   const steps = bug.trustSteps;
   // 体力のゲージは、襲ってくる虫・怒っている虫・けがをしている虫に出す
   const showHp = bug.isEnemy || bug.hp < bug.def.hp;
@@ -51,6 +57,10 @@ export class Hud {
       inventoryList: $('inventory-list'),
       craft: $('craft'),
       craftList: $('craft-list'),
+      dex: $('dex'),
+      dexList: $('dex-list'),
+      growth: $('growth'),
+      growthList: $('growth-list'),
       build: $('build'),
       buildList: $('build-list'),
       buildNote: $('build-note'),
@@ -63,6 +73,9 @@ export class Hud {
       stick: $('stick'),
       stickNub: $('stick-nub'),
       pauseBtn: $('pause-btn'),
+      menuBtn: $('menu-btn'),
+      sheet: $('sheet'),
+      special: $('special'),
       hpFill: $('hp-fill'),
       hpNum: $('hp-num'),
       vitals: $('vitals'),
@@ -73,6 +86,9 @@ export class Hud {
     this.promptKey = '';
     this.onKey = null; // 画面の案内やボタンを押したときに呼ばれる（引数はキーの名前）
     this.hpShown = -1;
+    this.growthDirty = false;
+    this.growthT = 0;
+    this.onSpend = null; // ポイントを割り振ったときに呼ばれる（虫の番号、ステータスの名前）
     this.guideText = '';
     this.slots = {};
     this.rows = {};
@@ -225,10 +241,12 @@ export class Hud {
   /** 画面のボタン（押しつづける／1回押す）を、入力とつなぐ */
   bindButtons(input) {
     for (const btn of this.el.touch.querySelectorAll('button[data-hold]')) {
-      const code = btn.dataset.hold;
       const set = (on) => (e) => {
         e.preventDefault();
-        input.hold(code, on);
+        const code = btn.dataset.hold; // 乗っている虫によって変わる
+        if (btn.dataset.holding && !on) input.hold(btn.dataset.holding, false);
+        btn.dataset.holding = on ? code : '';
+        if (on) input.hold(code, true);
         btn.classList.toggle('on', on);
       };
       btn.addEventListener('pointerdown', set(true));
@@ -238,14 +256,44 @@ export class Hud {
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         input.press(btn.dataset.tap);
+        this.toggleSheet(false);
       });
     }
+    this.bindGrowth();
+    // タッチでは、キーで閉じられないので、各画面に「閉じる」ボタンをつける
+    for (const panel of document.querySelectorAll('#hud .panel')) {
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'panel-close';
+      close.textContent = '✕ 閉じる';
+      close.addEventListener('click', () => (panel.hidden = true));
+      panel.prepend(close);
+    }
+    this.el.menuBtn.addEventListener('click', () => this.toggleSheet());
+    this.el.pauseBtn.addEventListener('click', () => this.toggleSheet(false));
     input.onStick = (stick, active) => {
       this.el.stick.hidden = !active;
       if (!active) return;
       this.el.stick.style.transform = `translate(${stick.ox}px, ${stick.oy}px)`;
       this.el.stickNub.style.transform = `translate(${stick.x * 44}px, ${stick.y * 44}px)`;
     };
+  }
+
+  /** タッチ用のメニュー（持ち物・作る・号令など）を開く／閉じる */
+  toggleSheet(open) {
+    this.el.sheet.hidden = open === undefined ? !this.el.sheet.hidden : !open;
+  }
+
+  /** 虫に乗っているときだけ出る「特技」ボタン（押しているあいだ働く）。null で消す */
+  setSpecial(info) {
+    const key = info ? `${info.code}|${info.text}` : '';
+    if (key === this.specialKey) return;
+    this.specialKey = key;
+    this.el.special.hidden = !info;
+    if (info) {
+      this.el.special.dataset.hold = info.code;
+      this.el.special.textContent = info.text;
+    }
   }
 
   /** 体力の表示を更新する（数字が変わったときだけ書きかえる） */
@@ -275,6 +323,66 @@ export class Hud {
     if (!this.el.craft.hidden) this.el.inventory.hidden = true;
   }
 
+  /** 図鑑を開く／閉じる */
+  toggleDex(dex) {
+    this.el.dex.hidden = !this.el.dex.hidden;
+    if (!this.el.dex.hidden) {
+      this.el.inventory.hidden = true;
+      this.el.craft.hidden = true;
+      this.el.growth.hidden = true;
+      this.el.dexList.innerHTML = dex.html();
+    }
+  }
+
+  /** 仲間の成長の画面を開く／閉じる */
+  toggleGrowth(list) {
+    this.el.growth.hidden = !this.el.growth.hidden;
+    if (!this.el.growth.hidden) {
+      this.el.inventory.hidden = true;
+      this.el.craft.hidden = true;
+      this.el.dex.hidden = true;
+      this.renderGrowth(list);
+    }
+  }
+
+  /** 開いている間だけ、数字が変わったときに（と、ときどき）書きかえる */
+  refreshGrowth(list, dt = 1 / 60) {
+    if (this.el.growth.hidden) return;
+    this.growthT -= dt;
+    if (this.growthDirty || this.growthT <= 0) this.renderGrowth(list);
+  }
+
+  renderGrowth(list) {
+    this.growthDirty = false;
+    this.growthT = 0.6;
+    const rows = [];
+    list.forEach((b, index) => {
+      if (!b.tamed) return;
+      const g = b.growth;
+      const need = expToNext(g.level);
+      const expPct = g.level >= MAX_LEVEL ? 100 : Math.round((g.exp / need) * 100);
+      const hpPct = Math.max(0, Math.round((b.hp / b.maxHp) * 100));
+      const stats = STATS.map(
+        (st) => `<div class="gr-stat"><span class="gr-sn">${st.name}</span><span class="gr-sv">${g.alloc[st.id]}</span><span class="gr-sd">${st.note}</span><button type="button" data-bug="${index}" data-stat="${st.id}" ${g.points > 0 ? '' : 'disabled'} aria-label="${b.def.name}の${st.name}を上げる">＋</button></div>`
+      ).join('');
+      rows.push(`<li class="${g.points > 0 ? 'has-points' : ''}">
+        <div class="gr-head"><strong>${b.def.name}</strong><span class="gr-lv">Lv ${g.level}${g.level >= MAX_LEVEL ? '（最高）' : ''}</span><span class="gr-pt">${g.points > 0 ? `ポイント ${g.points}` : ''}</span></div>
+        <div class="gr-bars"><span class="stun-k">経験</span><span class="stun-bar"><b style="width:${expPct}%"></b></span><span class="stun-k">体力</span><span class="stun-bar ally"><b style="width:${hpPct}%"></b></span><span class="gr-hp">${Math.ceil(b.hp)}/${b.maxHp}</span></div>
+        ${stats}
+      </li>`);
+    });
+    this.el.growthList.innerHTML = rows.length ? rows.join('') : '<li class="empty"><span class="inv-desc">まだ仲間がいません。虫を仲間にしよう。</span></li>';
+  }
+
+  /** 成長の画面の「＋」ボタンを、ゲームとつなぐ */
+  bindGrowth() {
+    this.el.growthList.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-stat]');
+      if (!btn || btn.disabled || !this.onSpend) return;
+      this.onSpend(Number(btn.dataset.bug), btn.dataset.stat);
+    });
+  }
+
   closeCraft() {
     this.el.craft.hidden = true;
   }
@@ -301,6 +409,8 @@ export class Hud {
   }
 
   setGuide(text) {
+    // タッチのときは、キーの名前（「Rキーで」など）を、画面下の案内の言い方にかえる
+    if (this.el.touch && !this.el.touch.hidden) text = text.replace(/[A-Z]キー/g, '下の案内');
     if (text === this.guideText) return;
     this.guideText = text;
     this.el.guide.textContent = text;
@@ -381,7 +491,8 @@ export class Hud {
       rec.el.classList.toggle('hostile', !!st.hostile);
       if (st.tamed) {
         rec.state.textContent = st.text;
-        rec.extra.replaceChildren();
+        if (st.hp !== undefined) rec.extra.innerHTML = `<span class="stun-k">体力</span><span class="stun-bar ally"><b style="width:${st.hp}%"></b></span>`;
+        else rec.extra.replaceChildren();
       } else {
         rec.state.replaceChildren(
           ...(st.steps

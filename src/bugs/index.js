@@ -104,7 +104,7 @@ export class Bugs {
     }
     // 小人をおそっている敵がいたら、近くの仲間が自分から助けに入る
     for (const h of this.list) {
-      if (!h.isEnemy || h.state !== 'chase' || h.alt > 3) continue;
+      if (!h.isEnemy || h.state !== 'chase' || h.alt > 3 || h.isAsleep) continue; // 眠っている（気絶させた）敵は、仲間にしたいので、仲間が攻撃しない
       for (const b of this.list) {
         if (!b.tamed || b.mounted || b.foe || !b.def.combat || b.order === 'stay') continue;
         if (Math.hypot(b.pos.x - h.pos.x, b.pos.z - h.pos.z) < 18) b.foe = h;
