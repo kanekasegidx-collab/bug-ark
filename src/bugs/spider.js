@@ -1,7 +1,7 @@
 // クモ（ハエトリグモ）の見た目と動き（敵。すばやく歩き、とびかかる）
 import * as THREE from 'three';
 import { mergeTinted } from '../util.js';
-import { bar, blob, mesh } from './parts.js';
+import { bar, blob, mesh, jointLeg, stepLeg, restLeg } from './parts.js';
 
 const DARK = 0x2a231e;
 const BROWN = 0x5a4634;
@@ -33,15 +33,17 @@ export function createSpiderModel() {
       const spread = (1.5 - i) * 0.55;
       const knee = [s * 1.0, 0.75, spread * 0.6];
       const foot = [s * 1.75, -0.85, spread * 1.3];
-      const m = mesh(mergeTinted([bar([0, 0, 0], knee, 0.1, DARK, BROWN), bar(knee, foot, 0.07, BROWN, DARK)]));
-      m.position.set(s * 0.45, 0.85, z);
-      body.add(m);
-      legs.push({ mesh: m, phase: (i % 2 === 0 ? 0 : Math.PI) + (s > 0 ? 0 : Math.PI) });
+      const root = [s * 0.45, 0.85, z];
+      const leg = jointLeg(body, root, [root[0] + knee[0], root[1] + knee[1], root[2] + knee[2]], [root[0] + foot[0], root[1] + foot[1], root[2] + foot[2]], { thick: 0.1, colors: [DARK, BROWN] });
+      legs.push({ leg, side: s, phase: (i % 2 === 0 ? 0 : Math.PI) + (s > 0 ? 0 : Math.PI) });
     }
   });
 
   function pose({ time, moving, attack = 0, asleep }) {
-    for (const l of legs) l.mesh.rotation.y = moving ? Math.sin(time * 20 + l.phase) * 0.35 : 0;
+    for (const l of legs) {
+      if (moving) stepLeg(l.leg, l.side, time * 20 + l.phase, { swing: 0.35, lift: 0.55, flex: 0.9 });
+      else restLeg(l.leg);
+    }
     body.position.y = asleep ? -0.35 : moving ? Math.abs(Math.sin(time * 10)) * 0.06 : 0;
     body.position.z = attack * 0.6;
     body.rotation.x = -attack * 0.3; // とびかかるときは、体を起こす

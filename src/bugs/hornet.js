@@ -1,7 +1,7 @@
 // スズメバチの見た目と動き（敵。空を飛び、飛んでいる小人をおそう）
 import * as THREE from 'three';
 import { mergeTinted } from '../util.js';
-import { bar, blob, mesh } from './parts.js';
+import { bar, blob, mesh, jointLeg } from './parts.js';
 
 const wingMat = new THREE.MeshLambertMaterial({ color: 0xf0e2b8, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
 const YELLOW = 0xe8a820;
@@ -29,10 +29,15 @@ export function createHornetModel() {
     bar([0.1, 0.95, 0.95], [0.32, 1.25, 1.45], 0.03, BLACK, BLACK),
     bar([-0.1, 0.95, 0.95], [-0.32, 1.25, 1.45], 0.03, BLACK, BLACK),
   ];
-  for (const s of [1, -1]) {
-    for (const z of [0.4, 0.1, -0.2]) fixed.push(bar([s * 0.3, 0.45, z], [s * 0.7, -0.15, z - 0.25], 0.045, ORANGE, BLACK));
-  }
   body.add(mesh(mergeTinted(fixed)));
+  // ぶら下げた脚（飛ぶときにゆれる。ひざが曲がる）
+  const legs = [];
+  for (const s of [1, -1]) {
+    [0.4, 0.1, -0.2].forEach((z, i) => {
+      const leg = jointLeg(body, [s * 0.3, 0.45, z], [s * 0.55, 0.12, z - 0.12], [s * 0.7, -0.15, z - 0.25], { thick: 0.045, colors: [ORANGE, BLACK] });
+      legs.push({ leg, side: s, i });
+    });
+  }
 
   const wings = [];
   for (const s of [1, -1]) {
@@ -49,6 +54,12 @@ export function createHornetModel() {
     for (const w of wings) w.mesh.rotation.z = w.side * (asleep ? 0.9 : 0.15 + Math.sin(time * 55) * 0.55);
     body.position.y = 0.5 + (asleep ? 0 : Math.sin(time * 6) * 0.1);
     body.rotation.x = attack * 0.5; // 針を前に出して刺す
+    for (const l of legs) {
+      const sw = Math.sin(time * 6 + l.i * 0.9) * 0.18;
+      l.leg.hip.rotation.x = asleep ? 0.5 : sw - attack * 0.5; // 刺すときは脚を前へのばす
+      l.leg.knee.rotation.x = asleep ? 0.8 : 0.3 + sw * 0.8;
+      l.leg.hip.rotation.z = l.side * (asleep ? -0.4 : 0.1 + sw * 0.3);
+    }
   }
 
   pose({ time: 0 });

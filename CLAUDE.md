@@ -55,3 +55,13 @@
 - 図鑑は `src/dex.js`。記録の `dex` に保存する。
 - 完成ページ（`docs/index.html`）だけ、アプリ用の設定（`manifest.webmanifest`）とオフライン用の仕組み（`sw.js`）が付く。Claudeの共有ページ（`dist/artifact.html`）には付けない（アプリとして入れられない場所のため）。アイコンは `tools/icons.mjs` がコードで描く（画像ファイルは置かない）。
 - ゆくゆく足したいもの（持ち主のメモ）：バイオーム（例：外国のアリがいる場所）、ストーリー（小人が小さくなった理由を探す）。
+
+## 第8段階で決まったこと
+
+- マップの広さは `WORLD.radius`＝100（前は62）。外側（半径60〜94）にも虫と石を置く。外側の虫は `src/bugs/index.js` の `FRONTIER`。記録は一覧の並び順なので、かならず一覧の**末尾**に足す。
+- 虫の個体差は `src/growth.js` の `makeIndividual`（場所と種類から決まる固定の値。記録はしない）。大きさ・体力・力・速さが少しずつちがい、`bug.indiv` に入る。野生の体力は `bug.baseHp`、仲間の体力は `bug.maxHp`。**体力は `def.hp` ではなく `baseHp` を見る**。
+- 虫の脚は関節つき（`src/bugs/parts.js` の `jointLeg` / `stepLeg` / `restLeg`）。付け根とひざが別々に曲がる。遠い虫は脚を描かない（`legGroups`）。
+- 小人がよじ登れる高さの上限は `MAX_CLIMB`（`world.js`、3.2）。缶（高さ約11）は歩いては登れず、飛べる虫に乗って上がる。
+- 視点は `MIN_PITCH`（-1.6）まで上を向ける（`camera.js`）。ほぼ真上まで見える。
+- カマキリは `flutter`（`abilities.js`）で、スタミナがある間だけ短く飛び、切れたら滑空して降りる。地面でスタミナが戻る。
+- 草は、地面をブロックに区切って、画面の外は描かず、遠いブロックは本数をへらす（`world.js` の `grassChunks`）。風でゆれる設定（`patchFoliage`）はそのまま。

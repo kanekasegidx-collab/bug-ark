@@ -1,6 +1,7 @@
 // カブトムシの見た目と動き（歩く・怒る・眠る・羽を開いて飛ぶ）
 import * as THREE from 'three';
 import { tint, mergeTinted, lowPolyMaterial } from '../util.js';
+import { jointLeg, stepLeg } from './parts.js';
 
 const BODY_Y = 0.75; // 立っているときの、おなかの高さ
 const SHELLS = [
@@ -108,12 +109,10 @@ export function createBeetleModel(rng) {
     for (const s of [1, -1]) {
       const knee = [s * 1.15, 0.6, lp.fwd];
       const foot = [s * 1.7, -(BODY_Y + 0.2), lp.fwd * 1.7];
-      const geo = mergeTinted([bar([0, 0, 0], knee, 0.13, DARK, 0x33231a), bar(knee, foot, 0.1, 0x33231a, DARK)]);
-      const m = mesh(geo);
-      m.position.set(s * 0.9, BODY_Y + 0.2, lp.z);
-      body.add(m);
+      const root = [s * 0.9, BODY_Y + 0.2, lp.z];
+      const leg = jointLeg(body, root, [root[0] + knee[0], root[1] + knee[1], root[2] + knee[2]], [root[0] + foot[0], root[1] + foot[1], root[2] + foot[2]], { thick: 0.13, colors: [DARK, 0x33231a], material: shellMat });
       // となり合う脚が交互に動くようにする（昆虫の歩き方）
-      legs.push({ mesh: m, side: s, phase: (i % 2 === 0 ? 0 : Math.PI) + (s > 0 ? 0 : Math.PI) });
+      legs.push({ leg, side: s, phase: (i % 2 === 0 ? 0 : Math.PI) + (s > 0 ? 0 : Math.PI) });
     }
   });
 
@@ -123,8 +122,15 @@ export function createBeetleModel(rng) {
     sleepK += ((asleep ? 1 : 0) - sleepK) * 0.12;
     const walk = moving && fly < 0.3;
     for (const l of legs) {
-      l.mesh.rotation.y = walk ? Math.sin(time * 11 + l.phase) * 0.34 : 0;
-      l.mesh.rotation.z = l.side * (fly * 0.6 + sleepK * 0.42); // 飛ぶときはたたみ、眠るときは投げ出す
+      // 歩くときは関節ごとに曲げのばしし、飛ぶときはたたみ、眠るときは投げ出す
+      const base = l.side * (fly * 0.6 + sleepK * 0.42);
+      if (walk) stepLeg(l.leg, l.side, time * 11 + l.phase, { swing: 0.34, lift: 0.45, flex: 0.8 });
+      else {
+        l.leg.hip.rotation.y *= 0.8;
+        l.leg.knee.rotation.z *= 0.8;
+        l.leg.hip.rotation.z = (l.leg.hip.rotation.z * 3 + base) / 4;
+      }
+      if (walk) l.leg.hip.rotation.z += base;
     }
     for (const e of elytra) {
       e.mesh.rotation.set(0.62 * fly, -e.side * 0.95 * fly, 0);

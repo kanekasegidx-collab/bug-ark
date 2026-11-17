@@ -4,6 +4,11 @@ import * as THREE from 'three';
 import { tint, mergeTinted, lowPolyMaterial } from '../util.js';
 import { BUG_TYPES, LAIRS } from './bugTypes.js';
 import { Bug } from './bug.js';
+import { WORLD } from '../world.js';
+
+// 外側の広場にいる虫（種類, 数）
+const FRONTIER = [['pillbug', 3], ['grasshopper', 3], ['butterfly', 2], ['beetle', 2], ['snail', 2], ['ant', 3], ['spider', 1], ['mantis', 1], ['hornet', 1]];
+const FRONTIER_AVOID = Object.values(LAIRS);
 
 export class Bugs {
   constructor(scene, world) {
@@ -13,6 +18,14 @@ export class Bugs {
       for (let i = 0; i < def.count; i++) {
         const spot = def.spawn(world, rng, i);
         this.list.push(new Bug(scene, world, typeId, spot.x, spot.z, rng));
+      }
+    }
+    // 広げた外側の地面にも虫を置く。記録は一覧の並び順で保存しているので、かならず末尾に足す
+    const farRng = mulberry32(777);
+    for (const [typeId, n] of FRONTIER) {
+      for (let i = 0; i < n; i++) {
+        const spot = world.findSpot(farRng, { margin: 2.5, minR: 60, maxR: WORLD.radius - 6, test: (x, z) => !FRONTIER_AVOID.some((l) => Math.hypot(x - l.x, z - l.z) < 14) });
+        this.list.push(new Bug(scene, world, typeId, spot.x, spot.z, farRng));
       }
     }
     // アリの巣（土の山）。ここからアリが出てくる

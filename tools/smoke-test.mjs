@@ -378,7 +378,7 @@ try {
   const bi = await game(() => window.__bugArk.bugs.list.findIndex((b) => b.typeId === 'beetle'));
   check(await game(() => {
     const g = window.__bugArk;
-    return g.bugs.list.filter((b) => b.typeId === 'beetle').every((b) => {
+    return g.bugs.list.filter((b) => b.typeId === 'beetle').slice(0, 3).every((b) => { // 最初の3匹が、木の根元の組（あとの2匹は外側の広場にいる）
       const d = Math.hypot(b.pos.x - g.world.tree.x, b.pos.z - g.world.tree.z);
       return d > 13 && d < 47; // 出現場所（22〜38）から、うろうろ歩く範囲まで
     });
@@ -819,6 +819,7 @@ try {
 
   // 根気方式：チョウ
   const fi = await idx('butterfly');
+  await clearAround(fi, 24); // チョウのそばに襲ってくる虫がいると、じっと待てない
   await near(fi, 5.5);
   await until((i) => window.__bugArk.bugs.list[i].trust > 0.3, fi, 8);
   check(true, 'チョウの近くでじっとしていると、信頼がたまっていく');
@@ -1222,8 +1223,26 @@ try {
     const nx = Math.sin(a); const nz = Math.cos(a); // 缶の長さの向きに、直角な向き
     return { sx: c.x - nx * (c.r + 1.5), sz: c.z - nz * (c.r + 1.5), yaw: Math.atan2(-nx, -nz), top: c.top };
   });
-  await climbUp(canSpot, '空き缶');
-  await shot('31-on-can');
+  // 缶は高すぎて、歩いてはよじ登れない（上へは、飛べる虫に乗って行く）
+  await game((r) => {
+    const g = window.__bugArk;
+    g.player.hp = 100; g.player.highT = 0; g.player.events.length = 0;
+    g.player.pos.set(r.sx, g.world.heightAt(r.sx, r.sz), r.sz); g.player.knockX = g.player.knockZ = 0;
+    g.rig.yaw = r.yaw; g.rig.focus.copy(g.player.pos);
+    window.__tooHigh = 0;
+  }, canSpot);
+  await advance(3);
+  await page.keyboard.down('KeyW');
+  for (let k = 0; k < 12; k++) {
+    await advance(10);
+    await game(() => { window.__tooHigh += document.getElementById('toasts').textContent.includes('高すぎて登れない') ? 1 : 0; });
+  }
+  await page.keyboard.up('KeyW');
+  const canTry = await game(() => { const g = window.__bugArk; return { y: g.player.pos.y, mantle: !!g.player.mantle, toast: window.__tooHigh }; });
+  check(canTry.y < canSpot.top - 4 && !canTry.mantle, `高さ ${canSpot.top.toFixed(1)} の缶は、歩いてはよじ登れない（足の高さ ${canTry.y.toFixed(1)}）`);
+  check(canTry.toast >= 1, '高すぎて登れないとき、そう知らせる');
+  const maxRock = await game(() => { const g = window.__bugArk; return Math.max(...g.world.colliders.filter((c) => c.climbable && c.r < 4).map((c) => c.top - c.base)); });
+  check(maxRock <= 3.2, `石は、どれも登れる高さ以内（いちばん高い石 ${maxRock.toFixed(2)}）`);
   await game(() => { const g = window.__bugArk; g.player.pos.set(0, g.world.heightAt(0, 4), 4); g.player.mantle = null; });
   await advance(10);
 
@@ -1574,7 +1593,7 @@ try {
       const r = {};
       for (const b of g.bugs.list) {
         if (r[b.typeId]) continue;
-        r[b.typeId] = { cm: b.def.realCm, len: b.def.lengthUnits, k: b.def.size, scale: b.model.group.scale.x, rideable: !!b.def.rideable, radius: b.def.radius };
+        r[b.typeId] = { cm: b.def.realCm, len: b.def.lengthUnits, k: b.def.size, scale: b.model.group.scale.x / b.indiv.size, rideable: !!b.def.rideable, radius: b.def.radius };
       }
       return r;
     });
@@ -1596,7 +1615,7 @@ try {
       const b = window.__bugArk.bugs.list[i];
       b.hp = b.maxHp;
       const wild = window.__bugArk.bugs.list.find((o) => o.typeId === 'beetle' && !o.tamed);
-      return { max: b.maxHp, def: b.def.hp, wildMax: wild ? wild.maxHp : null, lv: b.growth.level };
+      return { max: b.maxHp, def: b.baseHp, wildMax: wild ? (wild.maxHp === wild.baseHp ? b.baseHp : -1) : null, lv: b.growth.level };
     }, bi2);
     check(g0.max > g0.def && g0.lv === 1 && (g0.wildMax === null || g0.wildMax === g0.def), `体力は、敵のときと仲間のときで別の数字（敵 ${g0.def}・仲間 ${g0.max}）`);
     const lvl = await game((i) => {
@@ -1700,6 +1719,143 @@ try {
     await game(() => { window.__bugArk.player.dismount(); });
     await advance(6);
     check(await game(() => document.getElementById('special').hidden && window.__bugArk.input.autoRun === true), '降りると、特技ボタンは消える');
+  }
+
+  // ============ ためし版8：個体差・関節の動き・マップ拡大・真上を見る・カマキリの飛行・草の軽量化 ============
+  // ---- 個体差 ----
+  {
+    const ind = await game(() => {
+      const g = window.__bugArk;
+      const out = {};
+      for (const b of g.bugs.list) (out[b.typeId] = out[b.typeId] || []).push({ size: b.indiv.size, hp: b.baseHp, pow: b.indiv.pow, spd: b.indiv.spd, scale: b.model.group.scale.x / b.def.size, max: b.maxHp });
+      return out;
+    });
+    const ants = ind.ant;
+    check(ants.length >= 4 && new Set(ants.map((a) => a.size.toFixed(3))).size >= 3 && new Set(ants.map((a) => a.hp)).size >= 2, `同じ種類でも、1匹ごとに大きさや体力がちがう（アリ ${ants.length}匹：${ants.map((a) => a.size.toFixed(2)).join('・')}）`);
+    const all = Object.values(ind).flat();
+    check(all.every((a) => a.size >= 0.85 && a.size <= 1.15 && a.pow >= 0.8 && a.pow <= 1.25 && a.spd >= 0.85 && a.spd <= 1.16 && Math.abs(a.scale - a.size) < 1e-6), '個体差は、ほどよい範囲に収まり、見た目の大きさにも反映されている');
+    const big = all.reduce((m, a) => (a.size > m.size ? a : m));
+    const small = all.reduce((m, a) => (a.size < m.size ? a : m));
+    check(big.spd < small.spd + 0.12 && big.pow > small.pow - 0.12, '大きい個体は力が強く、小さい個体は足が速い傾向がある');
+  }
+
+  // ---- 関節ごとに動く脚 ----
+  {
+    const j = await game(() => {
+      const g = window.__bugArk;
+      const out = {};
+      for (const id of ['ant', 'beetle', 'spider', 'mantis', 'grasshopper', 'hornet']) {
+        const b = g.bugs.list.find((o) => o.typeId === id);
+        let knees = 0;
+        const kneeList = [];
+        b.model.group.traverse((o) => {
+          // 付け根のグループの中に、さらに「ひざ」のグループがある脚
+          if (o.isGroup && o.parent && o.parent.isGroup && o.parent.parent && o.parent.parent.isGroup && o.children.some((c) => c.isMesh) && o.position.lengthSq() > 0.01 && o.parent.children.some((c) => c.isMesh)) {
+            knees++;
+            kneeList.push(o);
+          }
+        });
+        const rot = (t, mv) => { b.model.pose({ time: t, moving: mv, fly: 0, asleep: false, attack: 0 }); return kneeList.map((k) => k.rotation.z + k.rotation.x * 0.5 + k.parent.rotation.y); };
+        const a = rot(0.0, true);
+        const c = rot(0.07, true);
+        const changed = a.filter((v, i) => Math.abs(v - c[i]) > 0.02).length;
+        let bent = 0;
+        for (const t of [0.05, 0.1, 0.15, 0.2, 0.25]) { // 歩きの周期のどこかで、ひざが曲がっていればよい
+          rot(t, true);
+          bent = Math.max(bent, kneeList.filter((k) => Math.abs(k.rotation.z) > 0.05 || Math.abs(k.rotation.x) > 0.05).length);
+        }
+        rot(0, false);
+        out[id] = { knees, changed, bent };
+      }
+      return out;
+    });
+    check(['ant', 'beetle', 'spider', 'mantis', 'grasshopper', 'hornet'].every((id) => j[id].knees >= 4), `脚が付け根とひざの2つの関節に分かれている（${Object.entries(j).map(([k, v]) => `${k}${v.knees}`).join(' ')}）`);
+    if (!['ant', 'beetle', 'spider', 'mantis'].every((id) => j[id].changed >= 3 && j[id].bent >= 2)) console.log('  （参考）', JSON.stringify(j));
+    check(['ant', 'beetle', 'spider', 'mantis'].every((id) => j[id].changed >= 3 && j[id].bent >= 2), '歩くと、脚のひざが曲がったりのびたりする（関節ごとの動き）');
+  }
+
+  // ---- 真上を見られる ----
+  {
+    const up = await game(() => {
+      const g = window.__bugArk;
+      g.rig.pitch = -5;
+      g.step(1 / 30);
+      const d = new g.camera.position.constructor(0, 0, -1).applyQuaternion(g.camera.quaternion);
+      const lo = { pitch: g.rig.pitch, y: d.y };
+      g.rig.pitch = 0.3;
+      g.step(1 / 30);
+      return lo;
+    });
+    check(up.pitch <= -1.4 && up.y > 0.95, `視点を下から上へ回しきると、ほぼ真上を向く（向きの上向き成分 ${up.y.toFixed(2)}）`);
+    await game(() => { const g = window.__bugArk; g.rig.pitch = -1.6; });
+    await advance(3);
+    await shot('40-look-up');
+    await game(() => { const g = window.__bugArk; g.rig.pitch = 0.3; });
+    await advance(3);
+  }
+
+  // ---- マップが広い ----
+  {
+    const w = await game(() => {
+      const g = window.__bugArk;
+      const far = g.bugs.list.filter((b) => Math.hypot(b.home.x, b.home.z) > 62);
+      const rocksFar = g.world.colliders.filter((c) => c.climbable && c.r < 4 && Math.hypot(c.x, c.z) > 62).length;
+      g.player.pos.set(95, g.world.heightAt(95, 0), 0);
+      g.world.resolve(g.player.pos, 0.3);
+      return { far: far.length, rocksFar, reach: Math.hypot(g.player.pos.x, g.player.pos.z) };
+    });
+    check(w.reach > 90 && w.far >= 8 && w.rocksFar >= 10, `歩ける範囲が広がり、外側にも虫と石がある（端まで ${w.reach.toFixed(0)}・外側の虫 ${w.far}匹・石 ${w.rocksFar}個）`);
+    await game(() => { const g = window.__bugArk; g.rig.yaw = Math.PI / 2; g.rig.pitch = 0.5; g.rig.distTarget = 14; g.rig.focus.copy(g.player.pos); });
+    await advance(8);
+    await shot('41-far-edge');
+    await game(() => { const g = window.__bugArk; g.player.pos.set(-6, g.world.heightAt(-6, 4), 4); g.rig.focus.copy(g.player.pos); g.rig.distTarget = 7.5; });
+    await advance(5);
+  }
+
+  // ---- 草：ゆれは残したまま軽くなっている ----
+  {
+    const gr = await game(() => {
+      const g = window.__bugArk;
+      const chunks = g.world.grassChunks;
+      const total = chunks.reduce((s, c) => s + c.full, 0);
+      const wind = chunks[0].mesh.material.customProgramCacheKey().includes('-w-');
+      const culled = chunks.every((c) => c.mesh.frustumCulled);
+      g.world.update(1 / 30, 0, g.player.pos, g.camera, 7.5);
+      for (let i = 0; i < 8; i++) g.world.update(1 / 30, 0, g.player.pos, g.camera, 7.5);
+      const drawn = chunks.reduce((s, c) => s + c.mesh.count, 0);
+      return { n: chunks.length, total, drawn, wind, culled };
+    });
+    check(gr.wind && gr.n >= 20 && gr.culled, `草はブロックに分かれ、画面の外は描かない・風でゆれる設定はそのまま（${gr.n}ブロック）`);
+    check(gr.drawn < gr.total * 0.8, `遠い草は本数をへらしている（${gr.drawn} / ${gr.total}本）`);
+  }
+
+  // ---- カマキリは、短い距離だけ飛べる ----
+  {
+    const mi3 = await typeIdx('mantis', 0);
+    await befriend(mi3);
+    await stage(mi3, { dx: 0, dz: -5 });
+    await game((i) => { const g = window.__bugArk; const b = g.bugs.list[i]; b.stamina = undefined; g.player.rideOn(b); }, mi3);
+    const ab = await game((i) => { const b = window.__bugArk.bugs.list[i]; return { id: b.def.ability && b.def.ability.id, max: b.def.ability.maxAlt, st: b.def.ability.stamina, beetleMax: window.__bugArk.bugs.list.find((o) => o.typeId === 'beetle').def.ability.maxAlt }; }, mi3);
+    check(ab.id === 'flutter' && ab.max < ab.beetleMax && ab.st > 2, `カマキリは飛べるが、カブトムシほど高くは飛べない（上限 ${ab.max}・カブトムシ ${ab.beetleMax}）`);
+    await page.keyboard.down('Space');
+    let peak = 0;
+    let drained = false;
+    for (let k = 0; k < 40; k++) {
+      await advance(10);
+      const s = await game((i) => { const b = window.__bugArk.bugs.list[i]; return { alt: b.alt, st: b.stamina, fly: b.fly }; }, mi3);
+      peak = Math.max(peak, s.alt);
+      if (k === 3) { await game(() => { const g = window.__bugArk; g.rig.pitch = 0.05; g.rig.distTarget = 10; }); await shot('42-mantis-fly'); }
+      if (s.st <= 0.01) { drained = true; if (s.alt < peak - 1) break; }
+    }
+    const held = await game((i) => { const b = window.__bugArk.bugs.list[i]; return { alt: b.alt, st: b.stamina }; }, mi3);
+    await page.keyboard.up('Space');
+    check(peak > 6 && peak <= ab.max + 0.5, `Spaceで羽ばたいて浮かび上がる（最高 ${peak.toFixed(1)}）`);
+    check(drained && held.alt < peak - 1, `羽ばたきつづけると体力（スタミナ）が切れ、押しつづけても滑空して降りてくる（いま ${held.alt.toFixed(1)}）`);
+    await until((i) => window.__bugArk.bugs.list[i].alt < 0.2, mi3, 25);
+    await advance(90);
+    const rest = await game((i) => window.__bugArk.bugs.list[i].stamina, mi3);
+    check(rest > 0.5, `地面にもどると、スタミナが回復する（${rest.toFixed(1)}）`);
+    await game(() => window.__bugArk.player.dismount());
   }
 
   // ---- アプリとして入れられる（PWA）----

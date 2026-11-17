@@ -1,7 +1,7 @@
 // バッタの見た目と動き（歩く・はねる・大ジャンプ）
 import * as THREE from 'three';
 import { mergeTinted } from '../util.js';
-import { bar, blob, mesh } from './parts.js';
+import { bar, blob, mesh, jointLeg, stepLeg, restLeg } from './parts.js';
 
 const GREEN = 0x6aa83a;
 const LIGHT = 0xa6d45e;
@@ -23,13 +23,17 @@ export function createGrasshopperModel() {
   ];
   for (const s of [1, -1]) {
     fixed.push(blob(0.1, 0.13, 0.1, s * 0.3, 1.22, 1.58, 0x1a1a14));
-    // 前の脚・まん中の脚
-    for (const z of [1.0, 0.35]) {
-      fixed.push(bar([s * 0.3, 0.8, z], [s * 0.75, 0.55, z + 0.15], 0.06, GREEN, DARK));
-      fixed.push(bar([s * 0.75, 0.55, z + 0.15], [s * 0.85, 0, z + 0.3], 0.045, DARK, DARK));
-    }
   }
   body.add(mesh(mergeTinted(fixed)));
+
+  // 前の脚・まん中の脚（関節ごとに動く）
+  const walkers = [];
+  for (const s of [1, -1]) {
+    [1.0, 0.35].forEach((z, i) => {
+      const leg = jointLeg(body, [s * 0.3, 0.8, z], [s * 0.75, 0.55, z + 0.15], [s * 0.85, 0, z + 0.3], { thick: 0.06, colors: [GREEN, DARK] });
+      walkers.push({ leg, side: s, phase: (i % 2 === 0 ? 0 : Math.PI) + (s > 0 ? 0 : Math.PI) });
+    });
+  }
 
   // 大きな後ろ脚（付け根を軸にして、のばしたり曲げたりする）
   const hind = [];
@@ -49,6 +53,12 @@ export function createGrasshopperModel() {
     for (const h of hind) {
       h.upper.rotation.x = -stretch * 0.9 + (moving && fly < 0.2 ? Math.sin(time * 14) * 0.12 : 0);
       h.lower.rotation.x = stretch * 0.8;
+    }
+    for (const w of walkers) {
+      if (moving && fly < 0.2) stepLeg(w.leg, w.side, time * 9 + w.phase, { swing: 0.35, lift: 0.5, flex: 0.8 });
+      else restLeg(w.leg);
+      if (fly > 0.2) w.leg.hip.rotation.x = -0.6 * fly; // 空中では前脚を後ろへそろえる
+      else w.leg.hip.rotation.x *= 0.8;
     }
     const hop = moving && fly < 0.2 ? Math.abs(Math.sin(time * 9)) * 0.22 : 0;
     body.position.y = hop + Math.sin(time * 2.4) * 0.015 - (asleep ? 0.2 : 0);

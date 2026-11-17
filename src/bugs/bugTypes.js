@@ -280,6 +280,19 @@ export const BUG_TYPES = {
     rideable: true,
     combat: { damage: 6, cooldown: 1.4 }, // 仲間の中でいちばん強い
     attack: { id: 'scythe', name: '鎌でなぎはらう', power: 4, reach: 4.2, cooldown: 1.3 },
+    // 実物のカマキリは、短い距離を滑るように飛ぶだけ。スタミナが切れたら滑空して降りる
+    ability: {
+      id: 'flutter',
+      speed: 9, // 飛ぶ速さ（カブトムシは13）
+      climb: 5, // 上がる速さ
+      sink: 2.0, // 滑空で降りる速さ（カブトムシは4.5。ゆっくり滑る）
+      dive: 9,
+      maxAlt: 30, // 飛べる高さの上限（カブトムシは70）
+      stamina: 6, // 羽ばたきつづけられる時間（秒）。切れたら滑空するだけ
+      recharge: 0.8, // 地面にいる間に、スタミナがもどる速さ
+      clearAlt: 3,
+      clearRadius: 2.2,
+    },
     camLift: 3.4,
     camDist: 1.6,
     heroRadius: 5.0,

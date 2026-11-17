@@ -2,6 +2,11 @@
 import * as THREE from 'three';
 import { clamp, damp, angleDamp } from './util.js';
 
+// 上下の角度の下限。-0.3より下は「地面すれすれから上を見上げる」視点になり、-1.5でほぼ真上を見る
+const MIN_PITCH = -1.6;
+const _dir = new THREE.Vector3();
+const LOW_PITCH = -0.3; // これより下は、カメラの位置は変えず、向きだけ上へ向ける
+
 export class CameraRig {
   constructor(camera) {
     this.camera = camera;
@@ -39,7 +44,7 @@ export class CameraRig {
         if (Math.abs(Math.atan2(Math.sin(this.yaw - this.autoYaw), Math.cos(this.yaw - this.autoYaw))) < 0.03) this.autoYaw = null;
       }
     }
-    this.pitch = clamp(this.pitch, -0.3, 1.35);
+    this.pitch = clamp(this.pitch, MIN_PITCH, 1.35);
     const zoom = input.zoom + (input.wasPressed('BracketRight') ? 1 : 0) - (input.wasPressed('BracketLeft') ? 1 : 0);
     if (zoom) this.distTarget = clamp(this.distTarget * (1 + zoom * 0.12), 3, 16);
     this.distScale = damp(this.distScale, distScale, 4, dt); // 大きな虫に乗ったときは、少し引いて映す
@@ -57,17 +62,24 @@ export class CameraRig {
       this.focus.z = damp(this.focus.z, fz, 16, dt);
     }
 
-    const cp = Math.cos(this.pitch);
+    const posPitch = Math.max(this.pitch, LOW_PITCH);
+    const cp = Math.cos(posPitch);
     const cam = this.camera;
     cam.position.set(
       this.focus.x + Math.sin(this.yaw) * cp * this.dist,
-      this.focus.y + Math.sin(this.pitch) * this.dist,
+      this.focus.y + Math.sin(posPitch) * this.dist,
       this.focus.z + Math.cos(this.yaw) * cp * this.dist
     );
     // 地面にもぐらないようにする（低くすると、草や木を見上げる視点になる）
     const minY = world.heightAt(cam.position.x, cam.position.z) + 0.35;
     if (cam.position.y < minY) cam.position.y = minY;
     cam.lookAt(this.focus);
+    // 下限をこえて上を向いたぶんは、カメラをそのまま上へ向ける（ほぼ真上の空まで見える）
+    if (this.pitch < LOW_PITCH) {
+      // いま向いている上向きの角度に、足りないぶんを足す。ただし真上（90度）を少し手前でとめて、ひっくり返らないようにする
+      const e0 = Math.asin(clamp(cam.getWorldDirection(_dir).y, -1, 1));
+      cam.rotateX(Math.max(0, Math.min(LOW_PITCH - this.pitch, 1.5 - e0)));
+    }
     this.viewDist = cam.position.distanceTo(this.focus); // 草を透かす範囲の計算に使う
   }
 }

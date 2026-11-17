@@ -345,7 +345,7 @@ function boot() {
       } else if (b.dead) {
         // 倒された敵には何も出さない
       } else {
-        const noticed = b.trust > 0 || b.stun > 0 || b.isAsleep || b.trapTimer > 0 || b.isEnemy || b.hp < b.def.hp;
+        const noticed = b.trust > 0 || b.stun > 0 || b.isAsleep || b.trapTimer > 0 || b.isEnemy || b.hp < b.baseHp;
         if (onScreen && dPlayer < (noticed ? 26 : 9)) view.mode = 'full';
         else if (state.markers && onScreen && dPlayer < WILD_PIN_RANGE) view.mode = 'pin';
       }
@@ -496,6 +496,8 @@ function boot() {
           state.hintedClimb = true;
           hud.toast('よじ登っている。上に乗れる（降りるときは、ふちから歩き出す）');
         }
+      } else if (ev === 'tooHigh') {
+        hud.toast('高すぎて登れない。飛べる虫に乗れば、上まで行ける');
       } else if (ev === 'down') {
         // たおれたら、寝床（なければ最初の場所）で目をさます。持ち物や仲間はそのまま
         const bed = [...builder.placed].reverse().find((it) => it.id === 'bed');

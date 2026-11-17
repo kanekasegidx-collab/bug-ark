@@ -3,8 +3,11 @@
 import * as THREE from 'three';
 import { mulberry32, clamp, lerp, damp, smoothstep, noise2, tint, mergeTinted, lowPolyMaterial } from './util.js';
 
+/** 小人がよじ登れる高さの上限（足元から、頂上までの高さ）。これより高い物は、飛べる虫に乗って上がる */
+export const MAX_CLIMB = 3.2;
+
 export const WORLD = {
-  radius: 62, // 歩ける範囲（半径）
+  radius: 100, // 歩ける範囲（半径）。前は62だった（面積は約2.6倍）
   puddle: { x: 26, z: 16, r: 13, waterY: -0.45 },
   tree: { x: -40, z: -36, r: 15 },
   can: { x: 30, z: -38, r: 6, len: 19, angle: 0.5 },
@@ -33,6 +36,9 @@ export function heightAt(x, z) {
 function grassMask(x, z) {
   return noise2(x * 0.045 + 3.1, z * 0.045 + 7.7) * 0.75 + noise2(x * 0.13 + 11.3, z * 0.13 + 2.9) * 0.25;
 }
+
+const GRASS_CLUMPS = 6000; // 草のかたまりの数（広さに合わせてふやした）
+const GRASS_CELL = 42; // 草をまとめるブロックの大きさ
 
 // ---- 草や葉っぱ用のシェーダー調整（風でゆれる／カメラの近くでは透ける）----
 const foliageUniforms = {
@@ -516,6 +522,21 @@ export function createWorld(scene) {
     [-22, 26, 3.0], [-30, 5, 1.4], [5, -34, 2.6], [-8, -28, 1.8], [46, -12, 2.2], [-46, 18, 2.6],
     [-14, 44, 2.2], [20, -18, 1.3], [40, 30, 1.5], [-34, 40, 1.7],
   ];
+  // 広げた外側の地面にも、石を置く（場所は固定の乱数で決める。木や缶・水たまりに近い所は避ける）
+  const farRng = mulberry32(5150);
+  for (let i = 0, placed = 0; i < 400 && placed < 22; i++) {
+    const a = farRng() * Math.PI * 2;
+    const d = 58 + farRng() * 38;
+    const x = Math.cos(a) * d;
+    const z = Math.sin(a) * d;
+    const sz = 1.2 + farRng() * 1.7;
+    if (Math.hypot(x - WORLD.tree.x, z - WORLD.tree.z) < WORLD.tree.r + 8) continue;
+    if (Math.hypot(x - WORLD.can.x, z - WORLD.can.z) < 16) continue;
+    if (Math.hypot(x - WORLD.puddle.x, z - WORLD.puddle.z) < WORLD.puddle.r + 6) continue;
+    if (rocks.some(([rx, rz, rs]) => Math.hypot(x - rx, z - rz) < rs + sz + 3)) continue;
+    rocks.push([x, z, sz]);
+    placed++;
+  }
   for (const [x, z, s] of rocks) {
     const m = new THREE.Mesh(rockGeo, rockMat);
     m.position.set(x, heightAt(x, z) + s * 0.22, z);
@@ -556,7 +577,7 @@ export function createWorld(scene) {
    */
   const climbSpot = (pos, radius, dirX, dirZ, footY) => {
     for (const c of colliders) {
-      if (!c.climbable || c.top - footY > 15) continue;
+      if (!c.climbable || c.top - footY > MAX_CLIMB) continue; // 高すぎる物は、よじ登れない
       const dx = c.x - pos.x;
       const dz = c.z - pos.z;
       const d = Math.hypot(dx, dz);
@@ -568,6 +589,20 @@ export function createWorld(scene) {
       return { x, z, y: surfaceTop(x, z), height: c.top - footY };
     }
     return null;
+  };
+
+  /** 押している先に、高すぎて登れない物があるか（「高すぎて登れない」の案内に使う） */
+  const tooHighAhead = (pos, radius, dirX, dirZ, footY) => {
+    for (const c of colliders) {
+      if (!c.climbable || c.top - footY <= MAX_CLIMB) continue;
+      const dx = c.x - pos.x;
+      const dz = c.z - pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > c.r + radius + 0.25 || d < 1e-3) continue;
+      if ((dx * dirX + dz * dirZ) / d < 0.4) continue;
+      return true;
+    }
+    return false;
   };
 
   const inPuddle = (x, z, margin = 0) => Math.hypot(x - p.x, z - p.z) < 10.5 + margin;
@@ -597,9 +632,9 @@ export function createWorld(scene) {
   const inner = [];
   const outer = [];
   const greens = [0x5fa83f, 0x74b84a, 0x4f9a3c, 0x86c456, 0x68ad44].map((h) => new THREE.Color(h));
-  for (let i = 0; i < 2700; i++) {
+  for (let i = 0; i < GRASS_CLUMPS; i++) {
     const a = rng() * Math.PI * 2;
-    const d = Math.sqrt(rng()) * 82;
+    const d = Math.sqrt(rng()) * (WORLD.radius + 20);
     const cx = Math.cos(a) * d;
     const cz = Math.sin(a) * d;
     const isOuter = d > WORLD.radius;
@@ -628,25 +663,47 @@ export function createWorld(scene) {
   }
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
-  const buildGrass = (list) => {
-    const mesh = new THREE.InstancedMesh(bladeGeo, grassMat, list.length);
-    list.forEach((b, i) => {
-      dummy.position.set(b.x, heightAt(b.x, b.z) - 0.05, b.z);
-      dummy.rotation.set(0, b.rot, 0);
-      dummy.scale.set(b.w, b.h, b.h * 0.6);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-      mesh.setColorAt(i, tmpColor.copy(b.col).multiplyScalar(b.tone));
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.instanceColor.needsUpdate = true;
-    mesh.frustumCulled = false;
-    return mesh;
+  const grassShuffle = mulberry32(31337);
+  // 草は、地面を四角いブロックに区切って、ブロックごとの塊にする。
+  // 画面に入っていないブロックは描かれず、遠いブロックは草の本数をへらす（風でゆれる見た目はそのまま）。
+  let lodTick = 0;
+  const grassChunks = [];
+  const buildGrass = (list, { shadow = false } = {}) => {
+    const cells = new Map();
+    for (const b of list) {
+      const key = `${Math.floor(b.x / GRASS_CELL)},${Math.floor(b.z / GRASS_CELL)}`;
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push(b);
+    }
+    for (const part of cells.values()) {
+      // 本数をへらしても全体にまばらに残るよう、順番をまぜておく（まぜ方は固定）
+      for (let i = part.length - 1; i > 0; i--) {
+        const j = Math.floor(grassShuffle() * (i + 1));
+        [part[i], part[j]] = [part[j], part[i]];
+      }
+      const mesh = new THREE.InstancedMesh(bladeGeo, grassMat, part.length);
+      let cx = 0, cz = 0;
+      part.forEach((b, i) => {
+        dummy.position.set(b.x, heightAt(b.x, b.z) - 0.05, b.z);
+        dummy.rotation.set(0, b.rot, 0);
+        dummy.scale.set(b.w, b.h, b.h * 0.6);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        mesh.setColorAt(i, tmpColor.copy(b.col).multiplyScalar(b.tone));
+        cx += b.x; cz += b.z;
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      mesh.boundingSphere.radius += 5; // 風でゆれるぶんの余白
+      mesh.frustumCulled = true;
+      mesh.castShadow = shadow;
+      scene.add(mesh);
+      grassChunks.push({ mesh, full: part.length, cx: cx / part.length, cz: cz / part.length, inner: shadow, shadow });
+    }
   };
-  const grassInner = buildGrass(inner);
-  grassInner.castShadow = true;
-  scene.add(grassInner);
-  scene.add(buildGrass(outer));
+  buildGrass(inner, { shadow: true });
+  buildGrass(outer);
 
   // クローバー（小人には日傘くらいの大きさ）
   const cloverMat = patchFoliage(lowPolyMaterial({ side: THREE.DoubleSide }));
@@ -748,6 +805,8 @@ export function createWorld(scene) {
     surfaceTop,
     floorAt,
     climbSpot,
+    tooHighAhead,
+    grassChunks,
     /** 水たまりの水に足がつかっているか（低い地面でも、水たまりの外なら水はない） */
     inWater: (x, z) => inPuddle(x, z, 4) && heightAt(x, z) < p.waterY - 0.05,
     findSpot,
@@ -784,7 +843,7 @@ export function createWorld(scene) {
       }
     },
     setGrassShadows(on) {
-      grassInner.castShadow = on;
+      for (const c of grassChunks) if (c.inner) c.mesh.castShadow = on;
       clovers.castShadow = on;
     },
     update(dt, time, focus, camera, focusDist, heroRadius = 2.4) {
@@ -793,6 +852,14 @@ export function createWorld(scene) {
       foliageUniforms.uHero.value.set(focus.x, focus.z);
       foliageUniforms.uHeroR.value = damp(foliageUniforms.uHeroR.value, heroRadius, 5, dt);
       sky.position.copy(camera.position);
+      // 遠い草のブロックは本数をへらす（近くはそのまま）。数フレームに1回だけ見なおす
+      if ((lodTick++ & 7) === 0) {
+        for (const c of grassChunks) {
+          const d = Math.hypot(c.cx - focus.x, c.cz - focus.z);
+          const k = d < 42 ? 1 : d < 80 ? 0.6 : 0.35;
+          c.mesh.count = Math.max(1, Math.round(c.full * k));
+        }
+      }
       // 影は小人のまわりだけ計算する
       focusSnap.set(Math.round(focus.x / 2) * 2, 0, Math.round(focus.z / 2) * 2);
       sun.target.position.copy(focusSnap);

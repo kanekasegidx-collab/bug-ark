@@ -1,7 +1,7 @@
 // アリの見た目と動き（敵。歩く・かみつく）
 import * as THREE from 'three';
 import { mergeTinted } from '../util.js';
-import { bar, blob, mesh } from './parts.js';
+import { bar, blob, mesh, jointLeg, stepLeg, restLeg } from './parts.js';
 
 const BLACK = 0x1c1917;
 const SHINE = 0x3a332e;
@@ -28,15 +28,17 @@ export function createAntModel() {
     for (const s of [1, -1]) {
       const knee = [s * 0.5, 0.28, (i - 1) * -0.18];
       const foot = [s * 0.85, -0.5, (i - 1) * -0.4];
-      const m = mesh(mergeTinted([bar([0, 0, 0], knee, 0.05, BLACK, BLACK), bar(knee, foot, 0.035, BLACK, BLACK)]));
-      m.position.set(s * 0.15, 0.5, z);
-      body.add(m);
-      legs.push({ mesh: m, phase: (i % 2 === 0 ? 0 : Math.PI) + (s > 0 ? 0 : Math.PI) });
+      const root = [s * 0.15, 0.5, z];
+      const leg = jointLeg(body, root, [root[0] + knee[0], root[1] + knee[1], root[2] + knee[2]], [root[0] + foot[0], root[1] + foot[1], root[2] + foot[2]], { thick: 0.05, colors: [BLACK, BLACK] });
+      legs.push({ leg, side: s, phase: (i % 2 === 0 ? 0 : Math.PI) + (s > 0 ? 0 : Math.PI) });
     }
   });
 
   function pose({ time, moving, attack = 0, asleep }) {
-    for (const l of legs) l.mesh.rotation.y = moving ? Math.sin(time * 22 + l.phase) * 0.45 : 0;
+    for (const l of legs) {
+      if (moving) stepLeg(l.leg, l.side, time * 22 + l.phase, { swing: 0.45, lift: 0.5, flex: 0.8 });
+      else restLeg(l.leg);
+    }
     body.position.z = attack * 0.45; // かみつくときは、前に飛び出す
     body.position.y = asleep ? -0.18 : 0;
     body.rotation.x = attack * 0.2;

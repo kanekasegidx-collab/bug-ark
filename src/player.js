@@ -279,7 +279,14 @@ export class Player {
         this.mantle = { t: 0, dur: 0.35 + spot.height * 0.09, x0: this.pos.x, y0: this.pos.y, z0: this.pos.z, x1: spot.x, y1: spot.y, z1: spot.z };
         this.events.push('climb');
       }
-    } else this.pushT = 0;
+    } else {
+      this.pushT = 0;
+      // 高すぎる物を押しつづけたら、一度だけ知らせる
+      if (len > 0 && this.onGround && world.tooHighAhead(this.pos, RADIUS, dx, dz, this.pos.y)) {
+        this.highT = (this.highT || 0) + dt;
+        if (this.highT > 0.5) { this.highT = -3; this.events.push('tooHigh'); }
+      } else this.highT = (this.highT || 0) < 0 ? Math.min(0, this.highT + dt) : 0;
+    }
     for (const b of bugs) {
       if (b.dead) continue;
       const ox = this.pos.x - b.pos.x;

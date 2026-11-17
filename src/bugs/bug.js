@@ -5,7 +5,7 @@ import { trunkSurface } from '../world.js';
 import { BUG_TYPES } from './bugTypes.js';
 import { ABILITIES } from './abilities.js';
 import { getTamingMethod } from '../taming/index.js';
-import { newGrowth, allyMaxHp, damageMult, speedMult, addExp, FAINT_SECONDS, REVIVE_RATIO } from '../growth.js';
+import { newGrowth, makeIndividual, allyMaxHp, damageMult, speedMult, addExp, FAINT_SECONDS, REVIVE_RATIO } from '../growth.js';
 
 const _v = new THREE.Vector3();
 const _m = new THREE.Matrix4();
@@ -17,6 +17,7 @@ export class Bug {
     this.world = world;
     this.rng = rng;
     this.model = this.def.createModel(rng);
+    this.indiv = makeIndividual(typeId, x, z); // 生まれつきの個体差（大きさ・体力・力・速さ）
     this.pos = new THREE.Vector3(x, world.heightAt(x, z), z);
     this.home = { x, z };
     this.yaw = rng() * Math.PI * 2;
@@ -52,7 +53,7 @@ export class Bug {
     this.fleeFrom = { x: 0, z: 0 };
 
     // 戦いに使う情報（すべての虫が体力を持つ。野生のうちに倒されると、しばらくして、すみかにまた出てくる）
-    this.hp = this.def.hp; // 体力
+    this.hp = this.baseHp; // 体力
     this.angryT = 0; // 反撃する虫（retaliate）が、怒っている残り時間
     this.alarm = false; // 仲間を呼んだか（アリやスズメバチは、1匹が怒ると、まわりの仲間も怒る）
     this.onSurface = false; // 石や缶の上に乗っているか
@@ -94,10 +95,14 @@ export class Bug {
     this.events = [];
 
     // はじまる前の画面でも正しい場所に見えるよう、最初に位置を合わせておく
-    this.model.group.scale.setScalar(this.def.size); // 実物の大きさにそろえる
+    this.model.group.scale.setScalar(this.def.size * this.indiv.size); // 実物の大きさにそろえる（個体差つき）
     this.model.group.position.copy(this.pos);
     this.model.group.rotation.y = this.yaw;
     scene.add(this.model.group);
+    // 脚（関節つき）の一覧。遠くにいるときは脚を描かずに軽くする
+    this.legGroups = [];
+    this.model.group.traverse((o) => { if (o.userData && o.userData.leg) this.legGroups.push(o); });
+    this.legsShown = true;
   }
 
   /** いま、小人と戦う気でいる野生の虫か（襲ってくる気性の虫、または、たたかれて怒っている虫） */
@@ -107,15 +112,20 @@ export class Bug {
 
   /** 体力の上限。仲間になると、成長に応じた別の数字になる */
   get maxHp() {
-    return this.tamed ? allyMaxHp(this.def, this.growth) : this.def.hp;
+    return this.tamed ? allyMaxHp(this.def, this.growth, this.indiv.hp) : this.baseHp;
+  }
+
+  /** 野生のときの体力（個体差つき） */
+  get baseHp() {
+    return Math.round(this.def.hp * this.indiv.hp);
   }
 
   get dmgMult() {
-    return this.tamed ? damageMult(this.growth) : 1;
+    return (this.tamed ? damageMult(this.growth) : 1) * this.indiv.pow;
   }
 
   get spdMult() {
-    return this.tamed ? speedMult(this.growth) : 1;
+    return (this.tamed ? speedMult(this.growth) : 1) * this.indiv.spd;
   }
 
   /** ひんし：体力がなくなって、しばらく動けない（仲間はいなくならない） */
@@ -308,7 +318,7 @@ export class Bug {
         this.state = 'return';
         return;
       }
-      let speed = h.speed;
+      let speed = h.speed * this.indiv.spd;
       if (h.pounce) {
         if (this.pounceT > 0) {
           this.pounceT -= dt;
@@ -325,7 +335,7 @@ export class Bug {
       if (dist < reach && this.biteCooldown <= 0) {
         this.biteCooldown = h.cooldown;
         this.attackT = 1;
-        pl.hurt(h.damage, d > 1e-3 ? dx / d : 0, d > 1e-3 ? dz / d : 0);
+        pl.hurt(h.damage * this.indiv.pow, d > 1e-3 ? dx / d : 0, d > 1e-3 ? dz / d : 0);
         this.events.push('bite');
       }
       return;
@@ -612,7 +622,7 @@ export class Bug {
       }
     } else if (this.state === 'walk') {
       this.timer -= dt;
-      this.moveToward(this.target.x, this.target.z, this.def.wanderSpeed, dt);
+      this.moveToward(this.target.x, this.target.z, this.def.wanderSpeed * this.indiv.spd, dt);
       if (this.timer <= 0 || Math.hypot(this.target.x - this.pos.x, this.target.z - this.pos.z) < 0.4) {
         this.state = 'idle';
         this.timer = 1.5 + this.rng() * 3.5;
@@ -699,7 +709,7 @@ export class Bug {
       this.respawnT -= dt;
       if (this.respawnT <= 0) {
         this.dead = false;
-        this.hp = this.def.hp;
+        this.hp = this.baseHp;
         this.pos.x = this.home.x;
         this.pos.z = this.home.z;
         this.state = 'idle';
@@ -780,6 +790,14 @@ export class Bug {
       this.syncHeight();
       g.position.copy(this.pos);
       g.rotation.set(0, this.yaw, 0);
+    }
+    // 虫の大きさに合わせて、遠くなったら脚を描かない（見分けがつかないので、見た目は変わらない）
+    const distP = Math.hypot(this.pos.x - ctx.player.pos.x, this.pos.z - ctx.player.pos.z);
+    this.model.group.visible = distP < 125 + this.def.lengthUnits * 10; // とても遠い虫は、まるごと描かない
+    const farLegs = distP > 22 + this.def.lengthUnits * 9;
+    if (farLegs === this.legsShown) {
+      this.legsShown = !farLegs;
+      for (const l of this.legGroups) l.visible = this.legsShown;
     }
     this.model.pose({
       curl: this.curl,

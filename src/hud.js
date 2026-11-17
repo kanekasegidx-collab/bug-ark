@@ -1,5 +1,5 @@
 // 画面の表示（操作の案内・持ち物・道具作り・虫の名札と目印・お知らせ）
-import { STATS, MAX_LEVEL, expToNext } from './growth.js';
+import { STATS, MAX_LEVEL, expToNext, traitsOf } from './growth.js';
 import { ITEMS, ITEM_ORDER, RECIPES } from './items.js';
 import { TOOLS } from './tools.js';
 import { PIECES, PIECE_ORDER } from './build.js';
@@ -25,8 +25,8 @@ function labelState(bug) {
   }
   const steps = bug.trustSteps;
   // 体力のゲージは、襲ってくる虫・怒っている虫・けがをしている虫に出す
-  const showHp = bug.isEnemy || bug.hp < bug.def.hp;
-  const hp = showHp ? Math.max(0, Math.round((bug.hp / bug.def.hp) * 100)) : undefined;
+  const showHp = bug.isEnemy || bug.hp < bug.baseHp;
+  const hp = showHp ? Math.max(0, Math.round((bug.hp / bug.baseHp) * 100)) : undefined;
   const base = { hostile: bug.isEnemy, hp };
   if (bug.trapTimer > 0) {
     const sec = Math.ceil(bug.trapTimer);
@@ -367,6 +367,7 @@ export class Hud {
       ).join('');
       rows.push(`<li class="${g.points > 0 ? 'has-points' : ''}">
         <div class="gr-head"><strong>${b.def.name}</strong><span class="gr-lv">Lv ${g.level}${g.level >= MAX_LEVEL ? '（最高）' : ''}</span><span class="gr-pt">${g.points > 0 ? `ポイント ${g.points}` : ''}</span></div>
+        <div class="gr-traits">${traitsOf(b.indiv).map((t) => `<span>${t}</span>`).join('') || '<span>ふつうの個体</span>'}<span>${(b.def.realCm * b.indiv.size).toFixed(1)}cm</span></div>
         <div class="gr-bars"><span class="stun-k">経験</span><span class="stun-bar"><b style="width:${expPct}%"></b></span><span class="stun-k">体力</span><span class="stun-bar ally"><b style="width:${hpPct}%"></b></span><span class="gr-hp">${Math.ceil(b.hp)}/${b.maxHp}</span></div>
         ${stats}
       </li>`);

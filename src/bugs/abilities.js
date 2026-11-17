@@ -40,6 +40,32 @@ export const ABILITIES = {
     },
   },
 
+  /**
+   * カマキリ：短い距離だけ飛べる。実物のカマキリは、羽ばたきは弱く、ふんばって少し飛んだら
+   * 滑るように降りてくる。スタミナ（stamina 秒）がある間だけ上がれて、切れたら滑空して降りる。
+   * 地面にいる間にスタミナがもどる。
+   */
+  flutter: {
+    airborne: true,
+    keyLabel: 'Space',
+    text: '短く飛ぶ（押している間、少しだけ上がれる。切れたら滑って降りる）',
+    touchText: '飛ぶ',
+    control(bug, dt, input) {
+      const a = bug.def.ability;
+      if (bug.stamina == null) bug.stamina = a.stamina;
+      const grounded = bug.alt <= 0.05;
+      if (grounded) bug.stamina = Math.min(a.stamina, bug.stamina + dt * a.recharge);
+      const want = input.down('Space') && bug.stamina > 0;
+      if (want) bug.stamina = Math.max(0, bug.stamina - dt);
+      const down = !want && (input.down('ShiftLeft') || input.down('ShiftRight'));
+      bug.altVel = damp(bug.altVel, want ? a.climb : down ? -a.dive : -a.sink, want || down ? 4 : 2, dt);
+      bug.alt = clamp(bug.alt + bug.altVel * dt, 0, a.maxAlt);
+      if ((bug.alt <= 0 && bug.altVel < 0) || (bug.alt >= a.maxAlt && bug.altVel > 0)) bug.altVel = 0;
+      if (bug.alt <= 0.15) return null;
+      return { speed: a.speed, turn: 2.6, minR: bug.alt > a.clearAlt ? a.clearRadius : 0 };
+    },
+  },
+
   /** バッタ：大ジャンプ。草むらも石もひとっとびで越える。 */
   leap: {
     airborne: true, // 空中にいられる（落ちるかどうかは、control が決める）
