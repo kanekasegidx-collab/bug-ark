@@ -13,6 +13,19 @@ export const WORLD = {
   can: { x: 30, z: -38, r: 6, len: 19, angle: 0.5 },
 };
 
+/**
+ * バイオーム（ほかとちがう虫がすむ区域）。「南国の花だん」＝だれかが外国の植物の植木鉢を置いていった一角。
+ * 赤っぽい土に、大きな葉の植物が生え、外国のアリ（ハキリアリ・グンタイアリ）がすんでいる。
+ */
+export const BIOME = { x: 70, z: -4, r: 26, name: '南国の花だん' };
+/** 外国のアリのすみか（ハキリアリの巣・グンタイアリのたまり場になっている倒れ木） */
+export const BIOME_LAIRS = {
+  leafcutter: { x: BIOME.x - 9, z: BIOME.z + 8 },
+  armyant: { x: BIOME.x + 13, z: BIOME.z + 13 },
+};
+export const BIOME_POT = { x: BIOME.x + 10, z: BIOME.z - 9, r: 7 };
+export const inBiome = (x, z, margin = 0) => Math.hypot(x - BIOME.x, z - BIOME.z) < BIOME.r + margin;
+
 const SKY_TOP = 0x86c5ea;
 const HAZE = 0xdcefd9; // 遠くのかすみ。霧と地平線の色をそろえる
 
@@ -152,6 +165,9 @@ function makeTerrain() {
   const dirt = new THREE.Color(0xa98a5a);
   const mud = new THREE.Color(0x6f5f44);
   const far = new THREE.Color(0x4f8a3c);
+  const redSoil = new THREE.Color(0xa0603c);
+  const litter = new THREE.Color(0x5e4631);
+  const soil = new THREE.Color();
   const c = new THREE.Color();
   const p = WORLD.puddle;
   // 面（三角形）ごとに1色で塗ると、ローポリらしい見た目になる
@@ -170,6 +186,12 @@ function makeTerrain() {
     c.lerp(dirt, smoothstep(0.46, 0.34, m) * 0.85);
     const dPuddle = Math.hypot(cx - p.x, cz - p.z);
     c.lerp(mud, smoothstep(15, 9, dPuddle));
+    // 南国の花だん：赤っぽい土に、落ち葉のこげ茶がまだらにまざる
+    const kb = smoothstep(BIOME.r + 3, BIOME.r - 6, Math.hypot(cx - BIOME.x, cz - BIOME.z));
+    if (kb > 0) {
+      soil.copy(redSoil).lerp(litter, smoothstep(0.45, 0.7, noise2(cx * 0.22 + 5, cz * 0.22 + 9)));
+      c.lerp(soil, kb * 0.92);
+    }
     c.lerp(far, smoothstep(WORLD.radius - 2, WORLD.radius + 10, Math.hypot(cx, cz)));
     c.multiplyScalar(0.93 + noise2(cx * 1.7 + 40, cz * 1.7) * 0.14);
     for (let k = 0; k < 3; k++) colors.set([c.r, c.g, c.b], (i + k) * 3);
@@ -461,6 +483,63 @@ export function makeLeafShapeGeometry() {
   return geo;
 }
 
+/**
+ * 南国の植物の葉（大きく、ふちに切れこみがある）。根元が原点、高さがほぼ1になる形で作る
+ * （風でゆれる量は高さで決まるので、草と同じ決まりにしてある）。
+ */
+function makeTropicalLeafGeometry() {
+  const pts = [];
+  const col = [];
+  const dark = new THREE.Color(0x1f6b3a);
+  const light = new THREE.Color(0x58b560);
+  const c = new THREE.Color();
+  const push = (v, t) => {
+    pts.push(...v);
+    c.copy(dark).lerp(light, t);
+    col.push(c.r, c.g, c.b);
+  };
+  // 茎（ななめ上へ）
+  const stemTop = [0, 0.62, 0.3];
+  for (const s of [1, -1]) {
+    push([s * 0.012, 0, 0], 0);
+    push([-s * 0.012, 0, 0], 0);
+    push(stemTop, 0.2);
+  }
+  // 葉（茎の先から、外へたれ下がる。左右に3つずつの切れこみ）
+  const ribs = 6;
+  const point = (u, w) => {
+    // u＝根元から先への位置(0〜1)、w＝横への広がり
+    const z = stemTop[2] + u * 0.78;
+    const y = stemTop[1] + Math.sin(u * 2.4) * 0.34 - u * u * 0.2;
+    return [w, y - Math.abs(w) * 0.25, z];
+  };
+  for (let i = 0; i < ribs; i++) {
+    const u0 = i / ribs;
+    const u1 = (i + 0.72) / ribs; // 0.72 で止めると、次の区切りとの間が「切れこみ」になる
+    const w0 = Math.sin(Math.PI * Math.min(1, u0 * 1.1 + 0.08)) * 0.44;
+    const w1 = Math.sin(Math.PI * Math.min(1, u1 * 1.1 + 0.08)) * 0.44;
+    for (const s of [1, -1]) {
+      const a = point(u0, 0);
+      const b = point(u0, s * w0);
+      const d2 = point(u1, s * w1);
+      const e = point(u1, 0);
+      const quad = s > 0 ? [a, d2, b, a, e, d2] : [a, b, d2, a, d2, e];
+      for (const v of quad) push(v, 0.3 + u0 * 0.7);
+    }
+    // 葉脈のつづき（切れこみの間をつなぐ細い帯）
+    const m0 = point(u1, 0);
+    const m1 = point((i + 1) / ribs, 0);
+    push([0.02, m0[1], m0[2]], 0.5);
+    push([-0.02, m0[1], m0[2]], 0.5);
+    push(m1, 0.5);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function makePollenTexture() {
   const cv = document.createElement('canvas');
   cv.width = cv.height = 32;
@@ -650,7 +729,7 @@ export function createWorld(scene) {
     for (let k = 0; k < n; k++) {
       const ba = rng() * Math.PI * 2;
       const bd = rng() * (isOuter ? 1.6 : 0.95);
-      (isOuter ? outer : inner).push({
+      const blade = {
         x: cx + Math.cos(ba) * bd,
         z: cz + Math.sin(ba) * bd,
         rot: rng() * Math.PI * 2,
@@ -658,7 +737,10 @@ export function createWorld(scene) {
         h: isOuter ? 8 + rng() * 6 : 2.8 + rng() * 5,
         col,
         tone: 0.85 + rng() * 0.3,
-      });
+      };
+      // 南国の花だんの中には、ふつうの草は生やさない（乱数は同じ回数だけ使い、ほかの場所の並びを変えない）
+      if (!isOuter && inBiome(blade.x, blade.z, -3)) continue;
+      (isOuter ? outer : inner).push(blade);
     }
   }
   const dummy = new THREE.Object3D();
@@ -797,6 +879,167 @@ export function createWorld(scene) {
 
   const focusSnap = new THREE.Vector3();
 
+  // ---- 南国の花だん（バイオーム）----
+  // もとからある物の並び（乱数の順番・当たり判定）を変えないよう、いちばん最後に、別の乱数で作る。
+  // 虫を置いたあとで呼ぶ（src/bugs/index.js）ので、もとからいる虫の場所も変わらない。
+  /** 南国の花だんの中の、空いている場所を1つ探す */
+  const biomeSpot = (r, margin = 1, test = null) => {
+    for (let i = 0; i < 300; i++) {
+      const a = r() * Math.PI * 2;
+      const d = Math.sqrt(r()) * (BIOME.r - 2.5);
+      const x = BIOME.x + Math.cos(a) * d;
+      const z = BIOME.z + Math.sin(a) * d;
+      if (!isFree(x, z, margin)) continue;
+      if (test && !test(x, z)) continue;
+      return { x, z };
+    }
+    return { x: BIOME.x, z: BIOME.z };
+  };
+  let biomeBuilt = false;
+  const biome = { plants: [], cutSpots: [], sign: null, garden: null };
+  const buildBiome = () => {
+    if (biomeBuilt) return biome;
+    biomeBuilt = true;
+    const br = mulberry32(8128);
+    const mat = lowPolyMaterial({ side: THREE.DoubleSide });
+    const parts = []; // 動かない物は、ひとまとめにして描く
+    const place = (geo, x, y, z, ry = 0) => {
+      geo.rotateY(ry);
+      geo.translate(x, y, z);
+      parts.push(geo);
+    };
+
+    // 素焼きの大きな植木鉢（小人から見ると塔のよう）と、その札
+    const pot = BIOME_POT;
+    const potY = heightAt(pot.x, pot.z);
+    const potGeo = new THREE.CylinderGeometry(8.2, 6.2, 13, 12, 1, true);
+    place(tint(potGeo, 0x9c4f2e, 0xc9703f), pot.x, potY + 6.3, pot.z);
+    const rim = new THREE.CylinderGeometry(8.9, 8.9, 1.4, 12, 1, true);
+    place(tint(rim, 0xb5623c, 0xd9834f), pot.x, potY + 13, pot.z);
+    const potSoil = new THREE.CylinderGeometry(8.0, 8.0, 0.3, 12);
+    place(tint(potSoil, 0x3a2a1e), pot.x, potY + 12.6, pot.z);
+    colliders.push({ x: pot.x, z: pot.z, r: pot.r + 0.4 });
+    // 鉢から生える、空をおおう大きな葉
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + br() * 0.5;
+      const leaf = makeLeafShapeGeometry();
+      leaf.scale(7 + br() * 3, 6, 15 + br() * 5);
+      leaf.translate(0, 0, 14);
+      leaf.rotateX(-0.75 - br() * 0.35);
+      place(tint(leaf, 0x1f6b3a, 0x4fae5c), pot.x, potY + 13, pot.z, a);
+    }
+    // 札（外国の土のことが書いてある）
+    const sign = { x: pot.x - 9.5, z: pot.z + 4.5 };
+    const signY = heightAt(sign.x, sign.z);
+    const stake = new THREE.BoxGeometry(0.5, 7, 0.16);
+    place(tint(stake, 0xd9d2bd, 0xf3eedd), sign.x, signY + 3.2, sign.z, 0.5);
+    const board = new THREE.BoxGeometry(4.4, 2.8, 0.18);
+    place(tint(board, 0xe9e2cc, 0xfbf7e8), sign.x, signY + 6.6, sign.z, 0.5);
+    colliders.push({ x: sign.x, z: sign.z, r: 0.6 });
+    biome.sign = sign;
+
+    // 大きな切れこみのある葉の植物（風でゆれる）
+    const leafGeo = makeTropicalLeafGeometry();
+    const leafMat = patchFoliage(lowPolyMaterial({ side: THREE.DoubleSide }), { wind: true, hero: false });
+    const leaves = [];
+    const avoid = [pot, BIOME_LAIRS.leafcutter, BIOME_LAIRS.armyant, sign];
+    for (let i = 0, made = 0; i < 300 && made < 20; i++) {
+      const a = br() * Math.PI * 2;
+      const d = Math.sqrt(br()) * (BIOME.r - 2);
+      const x = BIOME.x + Math.cos(a) * d;
+      const z = BIOME.z + Math.sin(a) * d;
+      if (Math.hypot(x, z) > WORLD.radius - 3) continue;
+      if (avoid.some((o) => Math.hypot(x - o.x, z - o.z) < (o.r || 5) + 4.5)) continue;
+      if (biome.plants.some((o) => Math.hypot(x - o.x, z - o.z) < 6)) continue;
+      if (!isFree(x, z, 1.2)) continue;
+      const n = 4 + Math.floor(br() * 3);
+      const size = 5 + br() * 4.5;
+      for (let k = 0; k < n; k++) leaves.push({ x, z, rot: (k / n) * Math.PI * 2 + br() * 0.6, s: size * (0.7 + br() * 0.5), tilt: (br() - 0.5) * 0.2, tone: 0.8 + br() * 0.35 });
+      colliders.push({ x, z, r: 0.55 });
+      biome.plants.push({ x, z, size });
+      made++;
+    }
+    const leafMesh = new THREE.InstancedMesh(leafGeo, leafMat, leaves.length);
+    leaves.forEach((l, i) => {
+      dummy.position.set(l.x, heightAt(l.x, l.z) - 0.05, l.z);
+      dummy.rotation.set(l.tilt, l.rot, 0);
+      dummy.scale.set(l.s, l.s, l.s);
+      dummy.updateMatrix();
+      leafMesh.setMatrixAt(i, dummy.matrix);
+      leafMesh.setColorAt(i, tmpColor.setScalar(l.tone));
+    });
+    leafMesh.instanceMatrix.needsUpdate = true;
+    leafMesh.instanceColor.needsUpdate = true;
+    leafMesh.castShadow = true;
+    leafMesh.computeBoundingSphere();
+    leafMesh.boundingSphere.radius += 6;
+    scene.add(leafMesh);
+    // ハキリアリが葉を切りに通う植物（巣に近いもの3つ）
+    const nest = BIOME_LAIRS.leafcutter;
+    biome.cutSpots = [...biome.plants].sort((p1, p2) => Math.hypot(p1.x - nest.x, p1.z - nest.z) - Math.hypot(p2.x - nest.x, p2.z - nest.z)).slice(0, 3);
+
+    // 赤い花（南国の花）
+    for (let i = 0; i < 16; i++) {
+      const s = biomeSpot(br, 1.5, (x, z) => !avoid.some((o) => Math.hypot(x - o.x, z - o.z) < (o.r || 4) + 3));
+      const h = 4 + br() * 3.5;
+      const y = heightAt(s.x, s.z);
+      const stem = new THREE.CylinderGeometry(0.1, 0.16, h, 5);
+      place(tint(stem, 0x2f7a3c, 0x4f9a4a), s.x, y + h / 2, s.z);
+      for (let k = 0; k < 5; k++) {
+        const petal = new THREE.ConeGeometry(0.42, 1.5, 4);
+        petal.rotateZ((k % 2 ? 1 : -1) * 1.0);
+        petal.translate((k % 2 ? 1 : -1) * 0.6, 0, 0);
+        place(tint(petal, k % 2 ? 0xd9342b : 0xe8622a, 0xf2b53a), s.x, y + h - k * 0.62, s.z, br() * 0.6);
+      }
+    }
+
+    // 落ちた果物（かじられたマンゴー）
+    for (let i = 0; i < 3; i++) {
+      const s = biomeSpot(br, 4, (x, z) => inBiome(x, z, -6) && !avoid.some((o) => Math.hypot(x - o.x, z - o.z) < (o.r || 4) + 6));
+      const r = 2.4 + br() * 0.9;
+      const fruit = new THREE.IcosahedronGeometry(r, 1);
+      fruit.scale(1.25, 0.8, 1);
+      place(tint(fruit, 0xd9772a, 0xf2c14a), s.x, heightAt(s.x, s.z) + r * 0.45, s.z, br() * 6);
+      colliders.push({ x: s.x, z: s.z, r: r * 1.05 });
+    }
+
+    // ハキリアリの巣（穴がいくつもある大きな土の山）。中でキノコを育てている
+    const ny = heightAt(nest.x, nest.z);
+    const mound = new THREE.ConeGeometry(5.2, 2.4, 10);
+    place(tint(mound, 0x7a4a30, 0xa86a44), nest.x, ny + 1.0, nest.z);
+    for (const [ox, oz] of [[0, 0], [2.4, 1.2], [-1.8, 2.0]]) {
+      const hole = new THREE.CylinderGeometry(0.7, 0.7, 0.3, 7);
+      place(tint(hole, 0x21160f), nest.x + ox, ny + 2.1 - Math.hypot(ox, oz) * 0.42, nest.z + oz);
+    }
+    // 巣のわきに生える、白いキノコ畑（ハキリアリが葉で育てる）
+    const garden = { x: nest.x - 4.6, z: nest.z - 3.4 };
+    const gy = heightAt(garden.x, garden.z);
+    for (let k = 0; k < 9; k++) {
+      const a = br() * Math.PI * 2;
+      const d = br() * 1.7;
+      const h = 0.5 + br() * 0.8;
+      const stemG = new THREE.CylinderGeometry(0.1, 0.13, h, 5);
+      place(tint(stemG, 0xe9e2d0), garden.x + Math.cos(a) * d, gy + h / 2, garden.z + Math.sin(a) * d);
+      const cap = new THREE.SphereGeometry(0.3 + br() * 0.16, 6, 3, 0, Math.PI * 2, 0, Math.PI / 2);
+      place(tint(cap, 0xf3efe2, 0xffffff), garden.x + Math.cos(a) * d, gy + h, garden.z + Math.sin(a) * d);
+    }
+    biome.garden = garden;
+
+    // グンタイアリのたまり場（倒れた木の枝）
+    const camp = BIOME_LAIRS.armyant;
+    const cy = heightAt(camp.x, camp.z);
+    const log = new THREE.CylinderGeometry(2.3, 2.7, 16, 8);
+    log.rotateZ(Math.PI / 2);
+    place(tint(log, 0x4a3524, 0x6e5238), camp.x + 5, cy + 1.9, camp.z + 3.2, 0.35);
+    for (let k = -3; k <= 3; k++) colliders.push({ x: camp.x + 5 + Math.cos(0.35) * k * 2.3, z: camp.z + 3.2 - Math.sin(0.35) * k * 2.3, r: 2.3 });
+
+    const fixed = new THREE.Mesh(mergeTinted(parts), mat);
+    fixed.castShadow = true;
+    fixed.receiveShadow = true;
+    scene.add(fixed);
+    return biome;
+  };
+
   return {
     colliders,
     heightAt,
@@ -806,6 +1049,9 @@ export function createWorld(scene) {
     floorAt,
     climbSpot,
     tooHighAhead,
+    buildBiome,
+    biome,
+    biomeSpot,
     grassChunks,
     /** 水たまりの水に足がつかっているか（低い地面でも、水たまりの外なら水はない） */
     inWater: (x, z) => inPuddle(x, z, 4) && heightAt(x, z) < p.waterY - 0.05,

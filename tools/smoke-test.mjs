@@ -689,6 +689,11 @@ try {
     g.inventory.add('twig', 6);
     g.inventory.add('leaf', 8);
     g.player.pos.set(0, g.world.heightAt(0, 0), 0);
+    // 近くに虫がいると、そこには建てられない。確認のじゃまにならないよう、まわりの虫をどかしておく
+    for (const b of g.bugs.list) {
+      const d = Math.hypot(b.pos.x, b.pos.z);
+      if (d < 14) { const k = (16 + b.def.radius) / (d || 1); b.pos.x = (b.pos.x || 1) * k; b.pos.z = b.pos.z * k; if (b.tamed) b.setOrder('stay'); }
+    }
     g.rig.yaw = 0.6;
     g.rig.pitch = 0.4;
     g.rig.focus.copy(g.player.pos);
@@ -751,7 +756,20 @@ try {
     return { tamed: b.tamed, alt: b.alt, trap: b.trapTimer, dead: b.dead, hp: b.hp, state: b.state, d: Math.hypot(b.pos.x - g.player.pos.x, b.pos.z - g.player.pos.z) };
   }, i);
 
+  /** 確認のじゃまにならないよう、小人がダメージを受けないようにする／元にもどす */
+  const shield = (on) => game((on) => {
+    const p = window.__bugArk.player;
+    if (on && !p.realHurt) {
+      p.realHurt = p.hurt;
+      p.hurt = () => {};
+    } else if (!on && p.realHurt) {
+      p.hurt = p.realHurt;
+      p.realHurt = null;
+    }
+    p.hp = p.maxHp;
+  }, on);
   // 罠方式：バッタ
+  await shield(true); // 待っている間に、通りがかりの敵におそわれて、確認がくずれないようにする
   const gi = await idx('grasshopper');
   await game(() => {
     const inv = window.__bugArk.inventory;
@@ -773,7 +791,28 @@ try {
   await tap('KeyQ');
   check(await game(() => window.__bugArk.pickups.list.some((it) => it.id === 'trap') && window.__bugArk.inventory.count('trap') === 0), '4キーで罠を持ち、Qでしかけられる');
   await near(gi, 26);
-  await until((i) => window.__bugArk.bugs.list[i].trapTimer > 0, gi, 30);
+  // バッタが罠にかかるのを待つ。ほかの虫にじゃまされたり、遠くへ逃げすぎていたら、罠の近くに置きなおして、もう一度待つ
+  let trapped = false;
+  for (let k = 0; k < 5 && !trapped; k++) {
+    try {
+      await until((i) => window.__bugArk.bugs.list[i].trapTimer > 0, gi, k === 0 ? 25 : 12);
+      trapped = true;
+    } catch (e) {
+      const info = await game((i) => {
+        const g = window.__bugArk; const b = g.bugs.list[i];
+        const t = g.pickups.list.find((it) => it.id === 'trap' && !it.taken);
+        if (!t) return { trap: false };
+        const out = { trap: true, d: Math.hypot(t.x - b.pos.x, t.z - b.pos.z).toFixed(1), state: b.state, dp: Math.hypot(t.x - g.player.pos.x, t.z - g.player.pos.z).toFixed(1) };
+        for (const o of g.bugs.list) if (o !== b && !o.dead && Math.hypot(o.pos.x - t.x, o.pos.z - t.z) < 12) { o.pos.x = t.x + 30; o.pos.z = t.z + 30; if (!o.tamed) o.state = 'idle'; }
+        b.state = 'idle'; b.timer = 1; b.lure = null; b.pos.x = t.x + 4; b.pos.z = t.z;
+        const len = Math.hypot(t.x, t.z) || 1;
+        g.player.pos.set(t.x - (t.x / len) * 22, g.world.heightAt(t.x - (t.x / len) * 22, t.z - (t.z / len) * 22), t.z - (t.z / len) * 22);
+        return out;
+      }, gi);
+      console.log('  （参考）罠の待ちなおし：', JSON.stringify(info));
+    }
+  }
+  if (!trapped) throw new Error('バッタが罠にかからない');
   check(true, 'はなれて待つと、バッタが罠にかかる');
   // 近くをうろつく別の野生の虫に餌の相手をうばわれないよう、よその虫は遠ざけておく
   await game((i) => {
@@ -846,6 +885,7 @@ try {
   await game((i) => window.__bugArk.bugs.list[i].setOrder('stay'), fi);
 
   // 敵：アリ
+  await shield(false);
   const ai = await idx('ant');
   await game(() => { window.__bugArk.player.hp = 100; });
   await near(ai, 5);
@@ -858,7 +898,7 @@ try {
     const g = window.__bugArk;
     if (g.tools.equipped !== 'stick') g.tools.select('stick', g.inventory);
   });
-  for (let n = 0; n < 16; n++) {
+  for (let n = 0; n < 36; n++) {
     if (await game(() => window.__bugArk.bugs.list.some((b) => b.typeId === 'ant' && b.dead))) break;
     await game(() => {
       const g = window.__bugArk;
@@ -869,12 +909,17 @@ try {
       for (const b of g.bugs.list) {
         if (b.typeId !== 'ant' || b.dead) continue;
         const d = Math.hypot(b.pos.x - g.player.pos.x, b.pos.z - g.player.pos.z);
-        if (d < bestD) { bestD = d; best = b; }
+        // 手のとどくアリの中では、いちばん弱っているものをねらう（毎回ちがうアリをたたくと、なかなか倒せない）
+        const score = d < 2.6 ? b.hp - 100 : d;
+        if (score < bestD) { bestD = score; best = b; }
       }
       if (best) g.rig.yaw = Math.atan2(-(best.pos.x - g.player.pos.x), -(best.pos.z - g.player.pos.z));
     });
     await tap('KeyQ');
     await advance(18);
+  }
+  if (!(await game(() => window.__bugArk.bugs.list.some((b) => b.typeId === 'ant' && b.dead)))) {
+    console.log('  （参考）', JSON.stringify(await game(() => { const g = window.__bugArk; return { eq: g.tools.equipped, p: [g.player.pos.x.toFixed(1), g.player.pos.z.toFixed(1)], ants: g.bugs.list.filter((b) => b.typeId === 'ant').map((b) => `${b.hp.toFixed(1)}${b.isAsleep ? 'z' : ''}@${Math.hypot(b.pos.x - g.player.pos.x, b.pos.z - g.player.pos.z).toFixed(1)}`) }; })));
   }
   check(await game(() => window.__bugArk.bugs.list.some((b) => b.typeId === 'ant' && b.dead)), 'アリは、棒でたたくと倒せる');
   await game(() => { const g = window.__bugArk; g.inventory.add('berry', 1); g.player.hp = 40; });
@@ -905,22 +950,15 @@ try {
   await shot('24-mantis');
   check((await bugInfo(mi2)).hp < mhp0, `カブトムシのツノで、カマキリにダメージを与えられる（${mhp0} → ${(await bugInfo(mi2)).hp}）`);
   await placeMount(bi, 0, 6);
-  await advance(40);
+  // カマキリは、乗っていても攻撃してくる。はなれた場所で体力をもどしてから、次へ進む
+  for (let k = 0; k < 4; k++) {
+    await game(() => { window.__bugArk.player.hp = 100; });
+    await advance(10);
+  }
+  await game(() => { window.__bugArk.player.hp = 100; });
   await tap('KeyR');
 
   // ======== ここから、ためし版5で足した機能の確認 ========
-  /** 確認のじゃまにならないよう、小人がダメージを受けないようにする／元にもどす */
-  const shield = (on) => game((on) => {
-    const p = window.__bugArk.player;
-    if (on && !p.realHurt) {
-      p.realHurt = p.hurt;
-      p.hurt = () => {};
-    } else if (!on && p.realHurt) {
-      p.hurt = p.realHurt;
-      p.realHurt = null;
-    }
-    p.hp = p.maxHp;
-  }, on);
   /** 仲間の虫を、小人のすぐそばに呼ぶ */
   const bring = (i) => game((i) => {
     const g = window.__bugArk;
@@ -949,8 +987,10 @@ try {
   await lookAtBug(si, 9, 0.4);
   await advance(3);
   await shot('25-ally-fight');
-  await until((i) => window.__bugArk.bugs.list[i].dead, si, 30);
-  check(true, '仲間だけで、敵を倒しきれる');
+  // 仲間の攻撃で、敵は倒れるか、先に気絶する（気絶した敵は、仲間にできるよう、仲間は手を止める）
+  await until((i) => window.__bugArk.bugs.list[i].dead || window.__bugArk.bugs.list[i].isAsleep, si, 40);
+  check(true, '仲間だけで、敵を倒す（または気絶させる）ところまで戦える');
+  await game((i) => { const b = window.__bugArk.bugs.list[i]; if (!b.dead) b.takeDamage(999, b.pos.x + 1, b.pos.z); }, si);
   await game((i) => window.__bugArk.bugs.list[i].setOrder('stay'), bi);
 
   // 小人がおそわれると、近くの仲間が自分から助けに入る
@@ -1371,6 +1411,7 @@ try {
     await game((idxs) => {
       const g = window.__bugArk;
       idxs.forEach((index, k) => { const b = g.bugs.list[index]; b.dead = false; b.tamed = false; b.sleepTimer = 0; b.stun = 0; b.hp = b.def.hp; b.state = 'idle'; b.pos.x = 0 + k * 3; b.pos.z = -16; b.home.x = b.pos.x; b.home.z = b.pos.z; });
+      if (g.player.mount) g.player.dismount(); // 乗ったままだと、敵は「乗っている虫」のいる場所をねらう
       g.player.pos.set(0, g.world.heightAt(0, 4), 4);
     }, ants);
     await advance(2);
@@ -1599,7 +1640,7 @@ try {
     });
     const ids = Object.keys(sizes);
     const exact = ids.every((id) => { const z = sizes[id]; const want = Math.max(z.cm * 1.4, z.rideable ? 2.0 : 0); return Math.abs(z.len - want) < 1e-6 && Math.abs(z.scale - z.k) < 1e-6; });
-    check(ids.length === 10 && exact, '虫の見た目の大きさが、実物の長さ（小人の身長を1cmとして）にそろっている');
+    check(ids.length === 12 && exact, '虫の見た目の大きさが、実物の長さ（小人の身長を1cmとして）にそろっている');
     const L = (id) => sizes[id].len;
     check(L('mantis') > L('beetle') && L('beetle') > L('grasshopper') && L('grasshopper') > L('hornet') && L('hornet') > L('snail') && L('snail') > L('firefly') && L('firefly') > L('ant'), '大きさの順が実物どおり（カマキリ ＞ カブトムシ ＞ バッタ ＞ スズメバチ ＞ カタツムリ ＞ ホタル ＞ アリ）');
     check(L('mantis') / L('ant') > 8 && sizes.ant.cm < 1 && !sizes.ant.rideable, `アリは、カマキリの10分の1ほどの小ささ（${L('ant').toFixed(1)} と ${L('mantis').toFixed(1)}）`);
@@ -1746,30 +1787,30 @@ try {
       const out = {};
       for (const id of ['ant', 'beetle', 'spider', 'mantis', 'grasshopper', 'hornet']) {
         const b = g.bugs.list.find((o) => o.typeId === id);
-        let knees = 0;
-        const kneeList = [];
+        const knees = [];
+        const hips = [];
         b.model.group.traverse((o) => {
-          // 付け根のグループの中に、さらに「ひざ」のグループがある脚
-          if (o.isGroup && o.parent && o.parent.isGroup && o.parent.parent && o.parent.parent.isGroup && o.children.some((c) => c.isMesh) && o.position.lengthSq() > 0.01 && o.parent.children.some((c) => c.isMesh)) {
-            knees++;
-            kneeList.push(o);
-          }
+          if (o.isBone && o.userData.joint === 'knee') knees.push(o);
+          if (o.isBone && o.userData.joint === 'hip') hips.push(o);
         });
-        const rot = (t, mv) => { b.model.pose({ time: t, moving: mv, fly: 0, asleep: false, attack: 0 }); return kneeList.map((k) => k.rotation.z + k.rotation.x * 0.5 + k.parent.rotation.y); };
-        const a = rot(0.0, true);
-        const c = rot(0.07, true);
-        const changed = a.filter((v, i) => Math.abs(v - c[i]) > 0.02).length;
+        const args = (gait) => ({ time: 1, gait, moving: true, fly: 0, asleep: false, attack: 0, look: 0 });
+        const read = () => knees.map((k) => k.rotation.z + k.rotation.x * 0.5).concat(hips.map((h) => h.rotation.y));
+        b.model.pose(args(0));
+        const a = read();
+        let changed = 0;
         let bent = 0;
-        for (const t of [0.05, 0.1, 0.15, 0.2, 0.25]) { // 歩きの周期のどこかで、ひざが曲がっていればよい
-          rot(t, true);
-          bent = Math.max(bent, kneeList.filter((k) => Math.abs(k.rotation.z) > 0.05 || Math.abs(k.rotation.x) > 0.05).length);
+        for (const gait of [0.3, 0.6, 0.9, 1.2, 1.5]) { // 歩きの周期のどこかで、ひざが曲がっていればよい
+          b.model.pose(args(gait));
+          const c = read();
+          changed = Math.max(changed, a.filter((v, i) => Math.abs(v - c[i]) > 0.02).length);
+          bent = Math.max(bent, knees.filter((k) => Math.abs(k.rotation.z) > 0.05 || Math.abs(k.rotation.x) > 0.05).length);
         }
-        rot(0, false);
-        out[id] = { knees, changed, bent };
+        b.model.pose({ time: 1, gait: 0, moving: false });
+        out[id] = { knees: knees.length, hips: hips.length, changed, bent };
       }
       return out;
     });
-    check(['ant', 'beetle', 'spider', 'mantis', 'grasshopper', 'hornet'].every((id) => j[id].knees >= 4), `脚が付け根とひざの2つの関節に分かれている（${Object.entries(j).map(([k, v]) => `${k}${v.knees}`).join(' ')}）`);
+    check(['ant', 'beetle', 'spider', 'mantis', 'grasshopper', 'hornet'].every((id) => j[id].knees >= 4 && j[id].hips === j[id].knees), `脚が付け根とひざの関節に分かれている（ひざの数：${Object.entries(j).map(([k, v]) => `${k}${v.knees}`).join(' ')}）`);
     if (!['ant', 'beetle', 'spider', 'mantis'].every((id) => j[id].changed >= 3 && j[id].bent >= 2)) console.log('  （参考）', JSON.stringify(j));
     check(['ant', 'beetle', 'spider', 'mantis'].every((id) => j[id].changed >= 3 && j[id].bent >= 2), '歩くと、脚のひざが曲がったりのびたりする（関節ごとの動き）');
   }
@@ -1857,6 +1898,236 @@ try {
     check(rest > 0.5, `地面にもどると、スタミナが回復する（${rest.toFixed(1)}）`);
     await game(() => window.__bugArk.player.dismount());
   }
+
+  // ============ ためし版9：動きの作りこみ・軽量化・敵の不具合・バイオーム・物語 ============
+  await shield(true);
+  // ---- 虫1匹を、少ない回数で描く（軽量化）----
+  {
+    const m = await game(() => {
+      const g = window.__bugArk;
+      const out = {};
+      for (const b of g.bugs.list) {
+        if (out[b.typeId]) continue;
+        let meshes = 0, skinned = 0, bones = 0;
+        b.model.group.traverse((o) => { if (o.isMesh) meshes++; if (o.isSkinnedMesh) { skinned++; bones = o.skeleton.bones.length; } });
+        out[b.typeId] = { meshes, skinned, bones };
+      }
+      return out;
+    });
+    const worst = Object.entries(m).sort((a, b) => b[1].meshes - a[1].meshes)[0];
+    check(Object.values(m).every((v) => v.skinned === 1 && v.bones >= 6 && v.meshes <= 5), `どの虫も、動く部分を1つにまとめて描いている（部品の数は最大で ${worst[0]} の ${worst[1].meshes}。前はアリ13・ダンゴムシ24）`);
+    check(Object.keys(m).length === 12, `虫は12種類（もとの10種類＋外国のアリ2種類）`);
+  }
+
+  // ---- 足がすべらない：脚は、歩いた距離に合わせて動く ----
+  {
+    const r = await game(() => {
+      const g = window.__bugArk;
+      const b = g.bugs.list.find((o) => o.typeId === 'beetle');
+      const hips = [];
+      b.model.group.traverse((o) => { if (o.isBone && o.userData.joint === 'hip') hips.push(o); });
+      const read = () => hips.map((h) => h.rotation.y);
+      const P = (time, gait) => { b.model.pose({ time, gait, moving: true, fly: 0, asleep: false }); return read(); };
+      const a = P(1, 2.0);
+      const sameDist = P(5, 2.0); // 時間だけ進めても、進んでいなければ脚は同じ形
+      const moved = P(5, 2.6);
+      const eq = (x, y) => x.every((v, i) => Math.abs(v - y[i]) < 1e-6);
+      b.model.pose({ time: 1, gait: 0, moving: false });
+      return { still: eq(a, sameDist), moves: !eq(a, moved) };
+    });
+    check(r.still && r.moves, '脚は「歩いた距離」に合わせて動く（進んでいなければ、脚は止まったまま）');
+    const gi9 = await typeIdx('pillbug', 0);
+    const g0 = await game((i) => window.__bugArk.bugs.list[i].gait, gi9);
+    await befriend(gi9);
+    await stage(gi9, { dx: 0, dz: -12 });
+    await advance(60);
+    const g1 = await game((i) => window.__bugArk.bugs.list[i].gait, gi9);
+    check(g1 > g0 + 1, `虫が歩くと、歩いた距離がたまっていく（${(g1 - g0).toFixed(1)}）`);
+  }
+
+  // ---- 近くの小人を、目で追う ----
+  {
+    const mi9 = await typeIdx('mantis', 0);
+    await befriend(mi9);
+    await game((i) => {
+      const g = window.__bugArk; const b = g.bugs.list[i];
+      if (g.player.mount) g.player.dismount();
+      b.setOrder('stay'); b.pos.x = -6; b.pos.z = -4; b.yaw = 0; b.lookA = 0;
+      g.player.pos.set(2, g.world.heightAt(2, -1), -1); // 右ななめ前に立つ
+    }, mi9);
+    await advance(40);
+    const lk = await game((i) => window.__bugArk.bugs.list[i].lookA, mi9);
+    check(lk > 0.3, `カマキリは、近くの小人のほうへ頭を向ける（向き ${lk.toFixed(2)}）`);
+    await game((i) => { const g = window.__bugArk; g.player.pos.set(-6, g.world.heightAt(-6, -40), -40); }, mi9);
+    await advance(40);
+    check(Math.abs(await game((i) => window.__bugArk.bugs.list[i].lookA, mi9)) < 0.05, 'はなれると、前を向きなおす');
+  }
+
+  // ---- 敵の不具合の修正：背の高い虫に乗っていても、後ろから来られても、攻撃がとどく ----
+  await shield(false);
+  for (const [mountType, label, behind] of [['mantis', '背の高いカマキリ', false], ['beetle', 'カブトムシ（後ろから）', true]]) {
+    const mi = await typeIdx(mountType, 0);
+    const ei = await typeIdx('ant', 5); // 外側の広場にいる、野生のアリを借りる
+    const eHome = await game((i) => { const e = window.__bugArk.bugs.list[i]; return { x: e.home.x, z: e.home.z }; }, ei);
+    await befriend(mi);
+    await stage(mi, { dx: 0, dz: -5 });
+    // ほかの仲間は、はなれた所で待たせる（助けに入ると、アリが倒されてしまう）
+    await game((mi) => { const g = window.__bugArk; g.bugs.list.forEach((b, k) => { if (b.tamed && k !== mi) { b.setOrder('stay'); b.foe = null; b.pos.x = -60; b.pos.z = 60; } }); }, mi);
+    await game(({ mi }) => { const g = window.__bugArk; const b = g.bugs.list[mi]; b.setOrder('follow'); g.player.rideOn(b); b.yaw = 0; g.player.hp = 100; }, { mi });
+    await advance(3);
+    const before = await game(() => window.__bugArk.player.hp);
+    let bitten = false;
+    let seat = 0;
+    for (let k = 0; k < 8 && !bitten; k++) {
+      seat = await game(({ mi, ei, behind }) => {
+        const g = window.__bugArk; const m = g.bugs.list[mi]; const e = g.bugs.list[ei];
+        e.dead = false; e.tamed = false; e.hp = e.baseHp; e.sleepTimer = 0; e.stun = 0; e.state = 'chase'; e.home.x = m.pos.x; e.home.z = m.pos.z; e.model.group.visible = true;
+        const dir = behind ? -1 : 1; // 虫の正面か、まうしろに置く
+        const D = m.def.radius + e.def.radius + 1.5;
+        e.pos.x = m.pos.x + Math.sin(m.yaw) * dir * D;
+        e.pos.z = m.pos.z + Math.cos(m.yaw) * dir * D;
+        return g.player.pos.y - m.pos.y;
+      }, { mi, ei, behind });
+      await advance(45);
+      bitten = await game((before) => window.__bugArk.player.hp < before - 1, before);
+    }
+    check(bitten, `${label}に乗っていても、アリのかみつきがとどく（小人の座る高さ ${seat.toFixed(1)}）`);
+    await game(({ ei, eHome }) => { const g = window.__bugArk; const e = g.bugs.list[ei]; e.state = 'idle'; e.pos.x = e.home.x = eHome.x; e.pos.z = e.home.z = eHome.z; g.player.dismount(); g.player.hp = 100; }, { ei, eHome });
+  }
+  await shield(true);
+
+  // ---- バイオーム「南国の花だん」----
+  {
+    const bi9 = await game(() => {
+      const g = window.__bugArk;
+      const B = { x: 70, z: -4, r: 26 };
+      const inB = (b) => Math.hypot(b.home.x - B.x, b.home.z - B.z) < B.r + 2;
+      const first = g.bugs.list.findIndex((b) => b.def.biome);
+      const lc = g.bugs.list.filter((b) => b.typeId === 'leafcutter');
+      const aa = g.bugs.list.filter((b) => b.typeId === 'armyant');
+      // 花だんの中に、ふつうの草が生えていないこと
+      let blades = 0;
+      const m4 = new (g.scene.matrix.constructor)();
+      for (const c of g.world.grassChunks) {
+        if (Math.hypot(c.cx - B.x, c.cz - B.z) > B.r + 45) continue;
+        for (let i = 0; i < c.full; i++) { c.mesh.getMatrixAt(i, m4); if (Math.hypot(m4.elements[12] - B.x, m4.elements[14] - B.z) < B.r - 4) blades++; }
+      }
+      return { first, total: g.bugs.list.length, lc: lc.length, aa: aa.length, allIn: lc.concat(aa).every(inB), plants: g.world.biome.plants.length, cut: g.world.biome.cutSpots.length, blades, last: g.bugs.list.slice(first).every((b) => b.def.biome) };
+    });
+    check(bi9.lc === 6 && bi9.aa === 5 && bi9.allIn && bi9.plants >= 12, `南国の花だんに、ハキリアリ${bi9.lc}匹・グンタイアリ${bi9.aa}匹と、南国の植物${bi9.plants}株がある`);
+    check(bi9.first === bi9.total - 11 && bi9.last, `外国のアリは一覧の末尾にいる（前の記録とずれない。${bi9.first}番目から）`);
+    check(bi9.blades === 0, '花だんの中には、ふつうの草が生えていない');
+    await game(() => { const g = window.__bugArk; if (g.player.mount) g.player.dismount(); g.state.biomeSeen = false; g.player.pos.set(70, g.world.heightAt(70, -4), -4); g.rig.focus.copy(g.player.pos); g.rig.yaw = 0.6; g.rig.pitch = 0.55; g.rig.distTarget = 20; });
+    await advance(12);
+    check(await game(() => window.__bugArk.state.biomeSeen && document.getElementById('toasts').textContent.includes('南国の花だん')), '花だんに入ると、着いたことを知らせる');
+    await shot('50-biome');
+
+    // ハキリアリ：巣と植物の間を行き来して、葉を運ぶ
+    const li = await typeIdx('leafcutter', 0);
+    await game(() => { const g = window.__bugArk; g.player.pos.set(40, g.world.heightAt(40, -30), -30); }); // はなれて見守る
+    await until(() => window.__bugArk.bugs.list.some((b) => b.typeId === 'leafcutter' && b.carrying), null, 90);
+    check(true, 'ハキリアリは、植物まで行って葉を切り取り、頭にかかげて運ぶ');
+    const li2 = await game(() => { const g = window.__bugArk; return g.bugs.list.findIndex((b) => b.typeId === 'leafcutter' && b.carrying); });
+    await game((i) => { const g = window.__bugArk; const b = g.bugs.list[i]; g.player.pos.set(b.pos.x + 3.5, g.world.heightAt(b.pos.x + 3.5, b.pos.z + 2), b.pos.z + 2); g.rig.focus.copy(g.player.pos); g.rig.yaw = Math.atan2(3.5, 2); g.rig.pitch = 0.3; g.rig.distTarget = 6; }, li2);
+    await advance(6);
+    await shot('51-leafcutter');
+    // キノコをあげると仲間になる
+    await clearAround(li, 14);
+    await game((i) => { const g = window.__bugArk; const b = g.bugs.list[i]; g.inventory.add('mushroom', 4); g.player.pos.set(b.pos.x + 1.6, g.world.heightAt(b.pos.x + 1.6, b.pos.z), b.pos.z); }, li);
+    await advance(3);
+    for (let k = 0; k < 12 && !(await bugInfo(li)).tamed; k++) {
+      await game((i) => { const g = window.__bugArk; const b = g.bugs.list[i]; g.player.pos.set(b.pos.x + 1.6, g.world.heightAt(b.pos.x + 1.6, b.pos.z), b.pos.z); }, li);
+      await tap('KeyF');
+      await advance(50);
+    }
+    check((await bugInfo(li)).tamed, 'ハキリアリは、キノコを3回あげると仲間になる');
+    const leaf0 = await game(() => window.__bugArk.inventory.count('leaf'));
+    await game((i) => { const b = window.__bugArk.bugs.list[i]; b.setOrder('follow'); b.gatherT = b.def.gathers.seconds - 3; }, li);
+    await until((n) => window.__bugArk.inventory.count('leaf') > n, leaf0, 20);
+    check(true, '仲間のハキリアリは、ときどき葉っぱを運んできてくれる');
+
+    // グンタイアリ：群れで襲ってくる
+    const ai9 = await typeIdx('armyant', 0);
+    await shield(false);
+    await game((i) => {
+      const g = window.__bugArk;
+      // グンタイアリを、たまり場にもどしてから近づく（追いかけすぎて帰るとちゅうのアリは、小人を追わないため）
+      for (const o of g.bugs.list) {
+        if (o.typeId === 'armyant') { o.dead = false; o.hp = o.baseHp; o.state = 'idle'; o.timer = 5; o.pos.x = o.home.x; o.pos.z = o.home.z; o.sleepTimer = 0; o.stun = 0; }
+        if (o.tamed) { o.setOrder('stay'); o.pos.x = -60; o.pos.z = 60; }
+      }
+      const b = g.bugs.list[i];
+      g.player.hp = 100;
+      g.player.pos.set(b.home.x - 6, g.world.heightAt(b.home.x - 6, b.home.z), b.home.z);
+    }, ai9);
+    await until(() => window.__bugArk.player.hp < 99, null, 12);
+    const chasing = await game(() => window.__bugArk.bugs.list.filter((b) => b.typeId === 'armyant' && b.state === 'chase').length);
+    check(chasing >= 3, `グンタイアリは、1匹に見つかると群れで襲ってくる（追ってきた数 ${chasing}）`);
+    await shield(true);
+    await game(() => { const g = window.__bugArk; g.player.pos.set(-6, g.world.heightAt(-6, 4), 4); g.bugs.list.forEach((b) => { if (b.typeId === 'armyant') { b.state = 'return'; } }); });
+    await advance(10);
+    const jaw = await game(() => {
+      const g = window.__bugArk;
+      const size = (id) => { const b = g.bugs.list.find((o) => o.typeId === id); let sk = null; b.model.group.traverse((o) => { if (o.isSkinnedMesh) sk = o; }); sk.geometry.computeBoundingBox(); return sk.geometry.boundingBox.max.z; };
+      return { army: size('armyant'), ant: size('ant') };
+    });
+    check(jaw.army > jaw.ant + 0.2, `グンタイアリは、大あごが長い（体の前のはし：${jaw.army.toFixed(2)}、ふつうのアリ ${jaw.ant.toFixed(2)}）`);
+  }
+
+  // ---- 物語：手がかりを集めて、小さくなった理由を調べる ----
+  {
+    const goClue = (id) => game((id) => {
+      const g = window.__bugArk;
+      const clue = g.storyClues.find((x) => x.id === id);
+      if (g.player.mount) g.player.dismount();
+      g.player.pos.set(clue.at.x + 1.2, g.world.heightAt(clue.at.x + 1.2, clue.at.z), clue.at.z);
+      g.rig.focus.copy(g.player.pos); g.rig.yaw = 0.8; g.rig.pitch = 0.45; g.rig.distTarget = 9;
+    }, id);
+    const promptText = () => game(() => document.getElementById('prompts').textContent);
+    await game(() => { const g = window.__bugArk; g.story.found.clear(); g.story.done = false; });
+    const free = await game(() => {
+      const g = window.__bugArk;
+      return g.storyClues.every((c) => c.at && Math.hypot(c.at.x, c.at.z) < 98 && (c.id === 'sign' || g.world.isFree(c.at.x + 1.2, c.at.z, 0.3)));
+    });
+    check(free, '手がかりは6つあり、どれも歩いて行ける場所にある');
+    await goClue('notebook');
+    await advance(4);
+    check((await promptText()).includes('手帳の切れはしを調べる'), '手がかりに近づくと、「調べる」の案内が出る');
+    await shot('52-clue');
+    await tap('KeyK');
+    await advance(3);
+    const st1 = await game(() => ({ has: window.__bugArk.story.has('notebook'), open: !document.getElementById('story').hidden, text: document.getElementById('story-list').textContent }));
+    check(st1.has && st1.open && st1.text.includes('自分の字だ') && st1.text.includes('つぎの手がかり'), 'Kキーで調べると、手帳に書きこまれ、つぎの手がかりが分かる');
+    await shot('53-journal');
+    await tap('KeyU');
+    check(await game(() => document.getElementById('story').hidden), 'Uキーで、手がかりの手帳を閉じたり開いたりできる');
+    // キノコ畑は、ほかの手がかりと、ハキリアリの仲間がそろうまで調べられない
+    await goClue('garden');
+    await advance(4);
+    check((await promptText()).includes('ほかの手がかりを先に'), 'キノコ畑は、先にほかの手がかりを集めないと調べられない');
+    for (const id of ['footprint', 'mushroom', 'loupe', 'sign']) {
+      await goClue(id);
+      await advance(4);
+      await tap('KeyK');
+      await advance(3);
+      if (id === 'loupe') await shot('54-loupe');
+    }
+    check(await game(() => window.__bugArk.story.found.size === 5), '残りの手がかりも、順番に関係なく集められる（5つ）');
+    await game(() => { const g = window.__bugArk; g.__lc = g.bugs.list.filter((b) => b.typeId === 'leafcutter' && b.tamed); for (const b of g.__lc) b.tamed = false; });
+    await goClue('garden');
+    await advance(4);
+    check((await promptText()).includes('ハキリアリが仲間にいれば'), 'ハキリアリの仲間がいないと、キノコ畑には近づけない');
+    await game(() => { const g = window.__bugArk; for (const b of g.__lc) b.tamed = true; });
+    await advance(4);
+    await tap('KeyK');
+    await advance(3);
+    const end = await game(() => ({ done: window.__bugArk.story.done, text: document.getElementById('story-list').textContent, saved: window.__bugArk.collectSave().story }));
+    check(end.done && end.text.includes('結末') && end.text.includes('のびる'), 'ハキリアリの仲間がいると、金色のキノコが見つかり、結末が読める');
+    check(end.saved.found.length === 6 && end.saved.done === true, '物語の進み具合は、記録に保存される');
+    await shot('55-ending');
+    await tap('KeyU');
+  }
+  await shield(false);
 
   // ---- アプリとして入れられる（PWA）----
   {

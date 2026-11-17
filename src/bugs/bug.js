@@ -1,7 +1,7 @@
 // 虫1匹ぶんの動き：野生（うろうろ・おどろく・怒る・気絶）／仲間（ついてくる・待つ）／乗られている
 import * as THREE from 'three';
-import { damp, angleDamp } from '../util.js';
-import { trunkSurface } from '../world.js';
+import { damp, angleDamp, clamp } from '../util.js';
+import { trunkSurface, BIOME_LAIRS } from '../world.js';
 import { BUG_TYPES } from './bugTypes.js';
 import { ABILITIES } from './abilities.js';
 import { getTamingMethod } from '../taming/index.js';
@@ -99,10 +99,13 @@ export class Bug {
     this.model.group.position.copy(this.pos);
     this.model.group.rotation.y = this.yaw;
     scene.add(this.model.group);
-    // 脚（関節つき）の一覧。遠くにいるときは脚を描かずに軽くする
-    this.legGroups = [];
-    this.model.group.traverse((o) => { if (o.userData && o.userData.leg) this.legGroups.push(o); });
-    this.legsShown = true;
+    this.gait = 0; // 歩いた距離の合計（脚の動きに使う）
+    this.prevX = x;
+    this.prevZ = z;
+    this.lookA = 0; // 小人を目で追う向き
+    this.carrying = false; // 葉を運んでいるか（ハキリアリ）
+    this.trailGoal = null;
+    this.gatherT = 0; // 仲間になってから、次に物を運んでくるまでの時間
   }
 
   /** いま、小人と戦う気でいる野生の虫か（襲ってくる気性の虫、または、たたかれて怒っている虫） */
@@ -293,13 +296,20 @@ export class Bug {
     const pl = ctx.player;
     this.biteCooldown = Math.max(0, this.biteCooldown - dt);
     this.pounceCooldown = Math.max(0, this.pounceCooldown - dt);
-    const dx = pl.pos.x - this.pos.x;
-    const dz = pl.pos.z - this.pos.z;
+    // ねらう場所。小人が虫に乗っているときは、その虫の体の中心をねらう
+    // （座る位置は体の中心より前にあるので、小人をねらうと、後ろから来た敵は虫の体にじゃまされて永久にとどかなかった）
+    const tx = pl.isMounted ? pl.mount.pos.x : pl.pos.x;
+    const tz = pl.isMounted ? pl.mount.pos.z : pl.pos.z;
+    const dx = tx - this.pos.x;
+    const dz = tz - this.pos.z;
     const d = Math.hypot(dx, dz);
-    const dy = pl.pos.y - this.pos.y;
+    // 高さの差は「足元どうし」で比べる。小人が虫に乗っているときは、その虫の足元の高さを使う
+    // （背の高い虫に乗ると小人の位置が高くなり、それだけで「とどかない」あつかいになっていた不具合を直した）
+    const footY = pl.isMounted ? pl.mount.pos.y : pl.pos.y;
+    const dy = footY - this.pos.y;
     const flies = !!h.flies;
     const dist = flies ? Math.hypot(d, dy) : d; // 空を飛ぶ敵は、高さもふくめた距離で考える
-    const reachable = !pl.dead && (flies || Math.abs(dy) < 3.2);
+    const reachable = !pl.dead && (flies || Math.abs(dy) < 3.2 + this.def.radius * 0.4); // 大きな虫ほど、高い所にもとどく
     const fromHome = Math.hypot(this.pos.x - this.home.x, this.pos.z - this.home.z);
     const hiding = !!h.hidesInRain && !!ctx.env && ctx.env.raining; // 雨の間は、巣に帰って出てこない
     if (flies) {
@@ -330,7 +340,7 @@ export class Bug {
         }
       }
       const reach = this.def.radius + (pl.isMounted ? pl.mount.def.radius : 0.3) + 0.55;
-      if (d > reach - 0.25) this.moveToward(pl.pos.x, pl.pos.z, speed, dt);
+      if (d > reach - 0.25) this.moveToward(tx, tz, speed, dt);
       else this.yaw = angleDamp(this.yaw, Math.atan2(dx, dz), 8, dt);
       if (dist < reach && this.biteCooldown <= 0) {
         this.biteCooldown = h.cooldown;
@@ -602,7 +612,38 @@ export class Bug {
   }
 
   /** ふだんの動き：すみかの近くをうろうろする */
+  /**
+   * 巣と植物の間を行き来する（ハキリアリ）。植物に着いたら葉を切り取り、頭にかかげて巣へ運ぶ。
+   */
+  wanderTrail(dt) {
+    const nest = BIOME_LAIRS[this.def.trail.lair];
+    const spots = (this.world.biome && this.world.biome.cutSpots) || [];
+    if (!spots.length) return false;
+    if (!this.trailGoal) {
+      // 行き先を決める：葉を持っていなければ植物へ、持っていれば巣へ
+      const base = this.carrying ? nest : spots[Math.floor(this.rng() * spots.length)];
+      const a = this.rng() * Math.PI * 2;
+      const r = (this.carrying ? 3.2 : 1.6) + this.rng() * 1.6;
+      this.trailGoal = { x: base.x + Math.cos(a) * r, z: base.z + Math.sin(a) * r };
+      this.trailT = 30;
+    }
+    if (this.timer > 0) {
+      // 葉を切っている／巣に下ろしている間は、立ち止まる
+      this.timer -= dt;
+      return true;
+    }
+    this.trailT -= dt;
+    this.moveToward(this.trailGoal.x, this.trailGoal.z, this.def.wanderSpeed * this.indiv.spd * (this.carrying ? 0.85 : 1), dt);
+    if (this.trailT <= 0 || Math.hypot(this.trailGoal.x - this.pos.x, this.trailGoal.z - this.pos.z) < 0.6) {
+      this.carrying = !this.carrying;
+      this.trailGoal = null;
+      this.timer = 1.2 + this.rng() * 1.5;
+    }
+    return true;
+  }
+
   wander(dt) {
+    if (this.def.trail && this.wanderTrail(dt)) return;
     if (this.state === 'idle') {
       this.timer -= dt;
       if (this.timer <= 0) {
@@ -636,6 +677,17 @@ export class Bug {
     const dz = pl.pos.z - this.pos.z;
     const d = Math.hypot(dx, dz);
     if (this.isEating) return;
+    // 物を集めてくる虫（ハキリアリ＝葉っぱ）：ついてきている間、ときどき運んできてくれる
+    const gathers = this.def.gathers;
+    if (gathers && this.order !== 'stay' && !this.mounted) {
+      this.gatherT += dt;
+      this.carrying = this.gatherT > gathers.seconds - 8; // わたす少し前から、葉をかかげて歩く
+      if (this.gatherT >= gathers.seconds && d < 7) {
+        this.gatherT = 0;
+        this.carrying = false;
+        this.events.push('gift');
+      }
+    } else if (gathers) this.carrying = false;
     // 敵と戦う（「待機」の指示のときは戦わない。高く飛んでいる敵には届かない）
     if (this.foe && (this.foe.dead || this.order === 'stay' || !this.def.combat || d > 42 || this.foe.alt > 3 || this.foe.isAsleep)) this.foe = null;
     if (this.foe) {
@@ -791,15 +843,26 @@ export class Bug {
       g.position.copy(this.pos);
       g.rotation.set(0, this.yaw, 0);
     }
-    // 虫の大きさに合わせて、遠くなったら脚を描かない（見分けがつかないので、見た目は変わらない）
     const distP = Math.hypot(this.pos.x - ctx.player.pos.x, this.pos.z - ctx.player.pos.z);
     this.model.group.visible = distP < 125 + this.def.lengthUnits * 10; // とても遠い虫は、まるごと描かない
-    const farLegs = distP > 22 + this.def.lengthUnits * 9;
-    if (farLegs === this.legsShown) {
-      this.legsShown = !farLegs;
-      for (const l of this.legGroups) l.visible = this.legsShown;
+    // 歩いた距離（体の大きさで割る）。脚の動きをこれに合わせるので、足がすべらない
+    const scale = this.def.size * this.indiv.size;
+    const stepLen = Math.hypot(this.pos.x - this.prevX, this.pos.z - this.prevZ);
+    if (stepLen < 3 * scale + 2) this.gait += stepLen / scale; // 置きなおし（ワープ）は数えない
+    this.prevX = this.pos.x;
+    this.prevZ = this.pos.z;
+    // 近くの小人を、頭や体で追う（眠っているとき・乗られているときは見ない）
+    let lookWant = 0;
+    if (!this.isAsleep && this.faintT <= 0 && ctx.player.mount !== this && distP < 9 + this.def.lengthUnits * 2.5) {
+      let d = Math.atan2(ctx.player.pos.x - this.pos.x, ctx.player.pos.z - this.pos.z) - this.yaw;
+      d = ((d + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+      if (Math.abs(d) < 2.2) lookWant = clamp(d, -1.1, 1.1);
     }
+    this.lookA += (lookWant - this.lookA) * Math.min(1, dt * 5);
     this.model.pose({
+      gait: this.gait,
+      look: this.lookA,
+      carry: this.carrying,
       curl: this.curl,
       time: ctx.time + this.home.x,
       moving: this.moving,

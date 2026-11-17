@@ -166,7 +166,7 @@ export class Pickups {
 
   /** 投げて外れた石など、その場に1回だけ落ちている素材を置く（拾ったら、もう出てこない） */
   drop(id, x, z) {
-    const it = this.spawn(id, x, z, Math.random);
+    const it = this.spawn(id, x, z, (this.dropRng ||= mulberry32(31)));
     it.once = true;
     it.grow = 0;
     return it;

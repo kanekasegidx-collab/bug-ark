@@ -27,6 +27,7 @@
         <dt><kbd>C</kbd> <kbd>I</kbd> <kbd>L</kbd> <kbd>J</kbd></dt><dd>道具作り・持ち物・仲間の成長・図鑑</dd>
         <dt><kbd>B</kbd></dt><dd>建てる（柵・屋根など）</dd>
         <dt><kbd>L</kbd> <kbd>J</kbd> <kbd>N</kbd></dt><dd>仲間の成長・図鑑・音の入／切</dd>
+        <dt><kbd>K</kbd> <kbd>U</kbd></dt><dd>手がかりを調べる・手がかりの手帳</dd>
         <dt><kbd>X</kbd></dt><dd>木の実を食べる（回復）</dd>
         <dt><kbd>M</kbd></dt><dd>虫の目印を出す／消す</dd>
         <dt><kbd>,</kbd><kbd>.</kbd></dt><dd>視点の感度</dd>
@@ -48,6 +49,7 @@
         <button type="button" data-tap="KeyB">建てる</button>
         <button type="button" data-tap="KeyL">仲間の成長</button>
         <button type="button" data-tap="KeyJ">虫の図鑑</button>
+        <button type="button" data-tap="KeyU">手がかりの手帳</button>
         <button type="button" data-tap="KeyG">口笛で呼ぶ</button>
         <button type="button" data-tap="KeyY">号令</button>
         <button type="button" data-tap="KeyT">待機／追従</button>
@@ -85,6 +87,12 @@
       <p class="fine"><kbd>J</kbd> で閉じる</p>
     </section>
 
+    <section id="story" class="panel" hidden aria-label="手がかりの手帳">
+      <h2>手がかりの手帳</h2>
+      <ul id="story-list"></ul>
+      <p class="fine"><kbd>U</kbd> で閉じる</p>
+    </section>
+
     <section id="growth" class="panel" hidden aria-label="仲間の成長">
       <h2>仲間の成長</h2>
       <p class="fine" id="growth-note">戦うと経験値がたまり、レベルが上がると ポイントが2つもらえます。</p>
@@ -101,7 +109,7 @@
 
   <div id="overlay">
     <div class="card">
-      <p class="eyebrow">ためし版 8 ・ 仮題</p>
+      <p class="eyebrow">ためし版 9 ・ 仮題</p>
       <h1>虫ARK</h1>
       <p class="lead">小人になって、公園の草むらで虫と仲良くなろう。</p>
       <dl class="keys">

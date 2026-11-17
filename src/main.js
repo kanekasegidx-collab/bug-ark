@@ -1,7 +1,8 @@
 // ゲーム全体の組み立てと、毎フレームの進行
 import * as THREE from 'three';
 import { Input } from './input.js';
-import { createWorld, WORLD } from './world.js';
+import { createWorld, WORLD, BIOME, inBiome } from './world.js';
+import { Story, CLUES } from './story.js';
 import { Player } from './player.js';
 import { CameraRig } from './camera.js';
 import { Pickups, ITEMS, ITEM_ORDER, RECIPES } from './items.js';
@@ -82,6 +83,7 @@ function boot() {
   };
   const ctx = { player, world, inventory, bugs, pickups, env, time: 0 };
   const dex = new Dex(); // 虫の図鑑
+  const story = new Story(scene, world); // 物語（手がかり集め）
 
   // ---- 記録の保存と読みこみ（持ち物・仲間・建てた物・小人の場所）----
   function collectSave() {
@@ -93,7 +95,8 @@ function boot() {
       items: Object.fromEntries(ITEM_ORDER.map((id) => [id, inventory.count(id)])),
       bugs: bugs.list.map((b) => ({ id: b.typeId, tamed: b.tamed, trust: b.tamed ? 1 : round(b.trust), g: b.tamed ? b.growth : undefined, x: round(b.pos.x), z: round(b.pos.z), order: b.order })),
       built: builder.placed.map((it) => ({ id: it.id, x: round(it.x), z: round(it.z), yaw: round(it.yaw) })),
-      flags: { everRode: state.everRode, everFlew: state.everFlew },
+      flags: { everRode: state.everRode, everFlew: state.everFlew, biomeSeen: !!state.biomeSeen },
+      story: story.toSave(),
       dex: dex.toSave(),
       clock: Math.round(env.clock * 100) / 100,
     };
@@ -143,6 +146,8 @@ function boot() {
       dex.load(data.dex);
       state.everRode = !!(data.flags && data.flags.everRode);
       state.everFlew = !!(data.flags && data.flags.everFlew);
+      state.biomeSeen = !!(data.flags && data.flags.biomeSeen);
+      story.load(data.story);
       if (Number.isFinite(data.clock) && data.clock >= 0 && data.clock < 24) env.clock = data.clock;
       return true;
     } catch {
@@ -308,7 +313,9 @@ function boot() {
       return `大きな木の根元にいる${name}を、道具で気絶させよう（Qキーか左クリック）`;
     }
     if (tough.some((b) => b.tamed) && !state.everFlew) return 'カブトムシに乗って、Spaceキーを押しつづけると空を飛べる';
-    return '自由に探検しよう。Bキーで建築、Cキーで道具作り。石や缶には、押しつづけるとよじ登れる。野生の虫の気性は、虫ごとにちがう';
+    // ひととおり遊び方が分かったら、物語の手がかり集めを案内する
+    if (!story.done) return `なぜ小さくなったのか調べよう（Uキーで手帳）。${story.nextHint}`;
+    return '自由に探検しよう。Bキーで建築、Cキーで道具作り。石には、押しつづけるとよじ登れる。野生の虫の気性は、虫ごとにちがう';
   }
 
   // ---- 虫の名札と目印を、画面上の位置に合わせる ----
@@ -409,6 +416,7 @@ function boot() {
     if (input.wasPressed('KeyC')) hud.toggleCraft();
     if (input.wasPressed('KeyL')) hud.toggleGrowth(bugs.list);
     if (input.wasPressed('KeyJ')) hud.toggleDex(dex);
+    if (input.wasPressed('KeyU')) hud.toggleStory(story);
     if (input.wasPressed('KeyN')) {
       sfx.muted = !sfx.muted;
       hud.toast(sfx.muted ? '音を切った' : '音を入れた');
@@ -584,6 +592,12 @@ function boot() {
           hud.toast(`${b.def.name}が仲間になった！`, 'good');
           hud.heart(b.screenX || 0, (b.screenY || 0) - 20);
           save();
+        } else if (ev === 'gift') {
+          // 仲間のハキリアリが、葉っぱを運んできてくれた
+          const item = b.def.gathers.item;
+          inventory.add(item, 1);
+          sfx.play('pickup');
+          hud.toast(`${b.def.name}が、${ITEMS[item].name}を運んできてくれた`, 'good');
         } else if (ev === 'aggro') {
           if (!state.hintedAggro) {
             state.hintedAggro = true;
@@ -771,6 +785,32 @@ function boot() {
         }
       }
     }
+    // 物語の手がかり：近くにあれば「調べる」
+    story.update(dt, state.time);
+    const clueNear = builder.active ? null : story.near(player, bugs.list);
+    if (clueNear) {
+      if (clueNear.canTake) {
+        prompts.unshift({ keyLabel: 'K', text: `${clueNear.clue.title}を調べる` });
+        if (input.wasPressed('KeyK')) story.take(clueNear.clue);
+      } else prompts.unshift({ hint: clueNear.hint });
+    }
+    for (const ev of story.events) {
+      if (ev.kind === 'found') {
+        sfx.play('tame');
+        hud.toast(`手がかり「${ev.clue.title}」を手帳に書きこんだ`, 'good');
+        hud.toggleStory(story, ev.clue.id);
+        save();
+      } else if (ev.kind === 'ending') {
+        hud.toast('小さくなった理由が、すべて分かった', 'good');
+      }
+    }
+    story.events.length = 0;
+    // バイオーム（南国の花だん）に、はじめて入ったとき
+    if (!state.biomeSeen && inBiome(player.pos.x, player.pos.z, -2)) {
+      state.biomeSeen = true;
+      hud.toast(`「${BIOME.name}」に着いた。赤い土に、外国の植物とアリがいる`, 'good');
+      save();
+    }
     if (builder.active) {
       // 建築中の操作
       prompts.length = 0;
@@ -856,7 +896,7 @@ function boot() {
   requestAnimationFrame(frame);
 
   // 動作確認用（開発時にブラウザのコンソールや自動テストから中を見るための窓口）
-  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, applyQuality, run, step, renderer, scene, camera, save, collectSave, env, ctx, dex, attacks: ATTACKS };
+  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, story, storyClues: CLUES, applyQuality, run, step, renderer, scene, camera, save, collectSave, env, ctx, dex, attacks: ATTACKS };
 }
 
 boot();

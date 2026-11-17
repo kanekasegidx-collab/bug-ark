@@ -15,6 +15,7 @@ export class Bugs {
     this.list = [];
     const rng = mulberry32(4242);
     for (const [typeId, def] of Object.entries(BUG_TYPES)) {
+      if (def.biome) continue; // バイオームの虫は、あとで（一覧の末尾に）置く
       for (let i = 0; i < def.count; i++) {
         const spot = def.spawn(world, rng, i);
         this.list.push(new Bug(scene, world, typeId, spot.x, spot.z, rng));
@@ -26,6 +27,17 @@ export class Bugs {
       for (let i = 0; i < n; i++) {
         const spot = world.findSpot(farRng, { margin: 2.5, minR: 60, maxR: WORLD.radius - 6, test: (x, z) => !FRONTIER_AVOID.some((l) => Math.hypot(x - l.x, z - l.z) < 14) });
         this.list.push(new Bug(scene, world, typeId, spot.x, spot.z, farRng));
+      }
+    }
+    // バイオーム（南国の花だん）を作ってから、そこにすむ虫を置く。
+    // ここまでに置いた虫の場所や並び順を変えないために、この順番にしている（記録は並び順で保存している）
+    world.buildBiome();
+    const biomeRng = mulberry32(9090);
+    for (const [typeId, def] of Object.entries(BUG_TYPES)) {
+      if (!def.biome) continue;
+      for (let i = 0; i < def.count; i++) {
+        const spot = def.spawn(world, biomeRng, i);
+        this.list.push(new Bug(scene, world, typeId, spot.x, spot.z, biomeRng));
       }
     }
     // アリの巣（土の山）。ここからアリが出てくる

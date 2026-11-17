@@ -12,7 +12,7 @@ import { createSnailModel } from './snail.js';
 import { createFireflyModel } from './firefly.js';
 import { createSpiderModel } from './spider.js';
 import { createHornetModel } from './hornet.js';
-import { WORLD } from '../world.js';
+import { WORLD, BIOME_LAIRS } from '../world.js';
 
 /** 敵のすみか。アリの巣は地面にもり上がった土の山、カマキリは草むらの奥にいる */
 export const LAIRS = {
@@ -457,6 +457,66 @@ export const BUG_TYPES = {
     },
     taming: { method: 'knockout', food: 'berry', amount: 4, stunMult: 0.8, sleepSeconds: 20 },
   },
+
+  // ---- ここから下は、バイオーム「南国の花だん」にだけいる、外国のアリ ----
+  // （記録は一覧の並び順で保存しているので、新しい虫は、かならずこの一覧の末尾に足す）
+  leafcutter: {
+    name: 'ハキリアリ',
+    sciName: 'Atta cephalotes',
+    biome: 'tropic', // この虫がすむバイオーム（南国の花だん）
+    // 赤茶色で、頭が大きい。切り取った葉を、頭の上にかかげて運ぶ
+    createModel: (rng) => createAntModel(rng, { colors: { body: 0x7a3418, shine: 0xb8642e, jaw: 0x3a1a0c }, head: 1.3, jaw: 1.25, carry: true }),
+    nature: 'defensive', // 葉を運ぶのにいそがしく、手を出さなければ無害。たたかれると、かみついてくる
+    hp: 8,
+    drop: 'leaf',
+    respawn: 70,
+    count: 6,
+    spawn: aroundLair(BIOME_LAIRS.leafcutter, 8, 1.2),
+    radius: 0.75,
+    labelHeight: 1.9,
+    hitHeight: 0.6,
+    wanderSpeed: 2.2,
+    followSpeed: 9.5,
+    rideable: false,
+    curlsWhenScared: false,
+    approachesFood: true, // 好物（キノコ）を持った小人に寄ってくる
+    trail: { lair: 'leafcutter' }, // 巣と植物の間を行き来して、葉を運ぶ
+    gathers: { item: 'leaf', seconds: 45 }, // 仲間になると、ときどき葉っぱを運んできてくれる
+    combat: { damage: 2.2, cooldown: 0.6 },
+    retaliate: { damage: 4, cooldown: 1.2, speed: 6.0, seconds: 8, leash: 30, giveUp: 22 },
+    // 巣の中でキノコを育てて食べるアリなので、キノコが大好物
+    taming: { method: 'feed', food: 'mushroom', amount: 3 },
+  },
+
+  armyant: {
+    name: 'グンタイアリ',
+    sciName: 'Eciton burchellii',
+    biome: 'tropic',
+    // 明るい茶色で、頭が白っぽい。兵隊アリの大あごは、つり針のように長い
+    createModel: (rng) => createAntModel(rng, { colors: { body: 0x8a4a1c, shine: 0xc9853a, jaw: 0xe8d9b0 }, head: 1.4, jaw: 2.6, paleHead: 0xd9b98a }),
+    nature: 'aggressive', // 巣を作らず、群れで狩りをしながら移動する。見つかると、まとまって襲ってくる
+    hp: 9,
+    drop: 'berry',
+    respawn: 70,
+    count: 5,
+    spawn: aroundLair(BIOME_LAIRS.armyant, 5, 1.2),
+    radius: 0.8,
+    labelHeight: 1.9,
+    hitHeight: 0.6,
+    wanderSpeed: 3.4,
+    followSpeed: 12.5,
+    rideable: false,
+    combat: { damage: 3.2, cooldown: 0.45 }, // 仲間にすると、小さいのに一番の暴れんぼう
+    hostile: {
+      damage: 8,
+      aggro: 14,
+      alert: 20, // 1匹が怒ると、群れ全体が怒る
+      speed: 7.4,
+      cooldown: 1.0,
+      leash: 40,
+    },
+    taming: { method: 'knockout', food: 'mushroom', amount: 2, stunMult: 1.1, sleepSeconds: 22 },
+  },
 };
 
 // ---- 実物の大きさにそろえる ----
@@ -477,6 +537,8 @@ const REAL_SIZE = {
   firefly: [1.6, 4.35],
   spider: [0.9, 3.57], // 脚をふくむ
   hornet: [3.5, 3.77],
+  leafcutter: [1.2, 2.5], // 大きめの働きアリ
+  armyant: [1.3, 2.9], // 兵隊アリ（大あごをふくむ）
 };
 const SIZED = ['radius', 'labelHeight', 'seatHeight', 'seatForward', 'hitHeight', 'camLift', 'heroRadius'];
 for (const [id, def] of Object.entries(BUG_TYPES)) {

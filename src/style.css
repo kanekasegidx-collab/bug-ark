@@ -303,3 +303,12 @@ button.install { display: block; width: 100%; margin-top: 10px; padding: 9px 14p
 /* 個体の特徴（大きめ・俊足など） */
 .gr-traits { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 4px; }
 .gr-traits span { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: rgba(255, 255, 255, 0.14); color: #f1e9c6; }
+
+/* 手がかりの手帳 */
+#story { pointer-events: auto; width: min(520px, calc(100% - var(--gl) - var(--gr))); }
+#story li { display: block; padding: 8px 2px; }
+#story li p { margin: 3px 0 0; font-size: 14px; line-height: 1.65; }
+#story li.st-sum { font-weight: 700; text-align: center; border: none; padding: 0 0 4px; }
+#story li.st-hint { background: rgba(110, 160, 70, 0.14); border: 1px solid var(--leaf); border-radius: 2px; padding: 7px 10px; margin-bottom: 4px; }
+#story li.new { background: rgba(255, 226, 122, 0.3); padding: 8px 8px; }
+#story li.st-end { border: 1px solid var(--ink); padding: 9px 10px; margin: 6px 0; }
