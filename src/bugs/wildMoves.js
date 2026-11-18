@@ -27,6 +27,7 @@ export function wildMove(bug, tx, tz, dt) {
   const a = mode && (w[mode] || w.walk);
   if (!a) return false;
   if (bug.arc) return true; // 空中にいる間は、wildTick が動かす
+  if (bug.lure) return false; // 罠にさそわれている間は、ふつうに歩いて向かう（歩きと罠で向きを引っぱり合わないように）
   if (bug.isEating || bug.pendingTame || bug.trapTimer > 0) return false;
   bug.arcCool -= dt;
   if (w.stopAndGo) {
