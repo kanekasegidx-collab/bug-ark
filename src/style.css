@@ -58,6 +58,9 @@ kbd {
 #help dd, .keys dd { margin: 0; font-size: 12.5px; color: var(--ink-soft); }
 
 /* ---- お知らせ ---- */
+#fade { position: absolute; inset: 0; background: #0b1218; opacity: 0; pointer-events: none; z-index: 40; }
+#fade.flick { animation: flick 1.4s ease-out; }
+@keyframes flick { 0% { opacity: 0; } 12% { opacity: 0.8; } 26% { opacity: 0.05; } 40% { opacity: 0.55; } 60% { opacity: 0.1; } 100% { opacity: 0; } }
 #toasts { position: absolute; top: calc(var(--gt) + 58px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; max-width: calc(100% - var(--gl) - var(--gr)); }
 .toast { padding: 6px 14px; font-size: 14px; font-weight: 700; background: var(--ink); color: var(--paper); border-radius: 2px; animation: toast-in 0.25s ease-out; transition: opacity 0.5s; }
 .toast.good { background: var(--leaf); }

@@ -1,7 +1,8 @@
 // ゲーム全体の組み立てと、毎フレームの進行
 import * as THREE from 'three';
 import { Input } from './input.js';
-import { createWorld, WORLD, BIOME, inBiome } from './world.js';
+import { createWorld, WORLD, BIOME, inBiome, stageAt } from './world.js';
+import { Stages, STAGE_NAMES } from './stages.js';
 import { Story, CLUES } from './story.js';
 import { Player } from './player.js';
 import { CameraRig } from './camera.js';
@@ -84,6 +85,8 @@ function boot() {
   const ctx = { player, world, inventory, bugs, pickups, env, time: 0 };
   const dex = new Dex(); // 虫の図鑑
   const story = new Story(scene, world); // 物語（手がかり集め）
+  const stages = new Stages(scene, world, player, rig); // 箱（ステージ）の行き来：土管
+  stages.allies = bugs.list;
 
   // ---- 記録の保存と読みこみ（持ち物・仲間・建てた物・小人の場所）----
   function collectSave() {
@@ -109,7 +112,11 @@ function boot() {
   /** 記録を元にもどす。記録がこわれていても止まらないよう、値は1つずつ確かめながら使う */
   function applySave(data) {
     if (!data || data.v !== 1) return false;
-    const inMap = (x, z) => Number.isFinite(x) && Number.isFinite(z) && Math.hypot(x, z) < WORLD.radius;
+    const inMap = (x, z) => {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+      const st = stageAt(x);
+      return Math.hypot(x - st.cx, z - st.cz) < st.R;
+    };
     try {
       for (const id of ITEM_ORDER) {
         const n = Math.min(999, Math.floor(Number(data.items && data.items[id]) || 0));
@@ -314,6 +321,7 @@ function boot() {
     }
     if (tough.some((b) => b.tamed) && !state.everFlew) return 'カブトムシに乗って、Spaceキーを押しつづけると空を飛べる';
     // ひととおり遊び方が分かったら、物語の手がかり集めを案内する
+    if (!story.started) return story.nextHint;
     if (!story.done) return `なぜ小さくなったのか調べよう（Uキーで手帳）。${story.nextHint}`;
     return '自由に探検しよう。Bキーで建築、Cキーで道具作り。石には、押しつづけるとよじ登れる。野生の虫の気性は、虫ごとにちがう';
   }
@@ -795,7 +803,12 @@ function boot() {
       } else prompts.unshift({ hint: clueNear.hint });
     }
     for (const ev of story.events) {
-      if (ev.kind === 'found') {
+      if (ev.kind === 'start') {
+        // 彫り文字を読むと、空がゆがんで見える。ここから物語がはじまる
+        sfx.play('tame');
+        stages.flicker();
+        hud.toast('……空が、いっしゅん、ゆがんだ。日がめぐるのが早いのは、そのせいだったのか', 'good');
+      } else if (ev.kind === 'found') {
         sfx.play('tame');
         hud.toast(`手がかり「${ev.clue.title}」を手帳に書きこんだ`, 'good');
         hud.toggleStory(story, ev.clue.id);
@@ -805,7 +818,22 @@ function boot() {
       }
     }
     story.events.length = 0;
-    // バイオーム（南国の花だん）に、はじめて入ったとき
+    // 土管：ステージ（箱）の移動
+    stages.update(dt, state.time);
+    const doorNear = stages.phase ? null : stages.nearDoor();
+    if (doorNear && !builder.active) prompts.unshift({ hint: `土管の奥へ入ると、${STAGE_NAMES[doorNear.to]}へ行ける（仲間もいっしょに来る）` });
+    for (const ev of stages.events) {
+      if (ev.kind === 'arrive') {
+        sfx.play('tame');
+        if (ev.stage === 'tropic') {
+          state.biomeSeen = true;
+          hud.toast(`「${BIOME.name}」に着いた。赤い土に、外国の植物とアリがいる`, 'good');
+        } else hud.toast(`「${STAGE_NAMES.park}」にもどってきた`, 'good');
+        save();
+      }
+    }
+    stages.events.length = 0;
+    // 記録から始めて、はじめから南の箱にいたとき
     if (!state.biomeSeen && inBiome(player.pos.x, player.pos.z, -2)) {
       state.biomeSeen = true;
       hud.toast(`「${BIOME.name}」に着いた。赤い土に、外国の植物とアリがいる`, 'good');
@@ -896,7 +924,7 @@ function boot() {
   requestAnimationFrame(frame);
 
   // 動作確認用（開発時にブラウザのコンソールや自動テストから中を見るための窓口）
-  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, story, storyClues: CLUES, applyQuality, run, step, renderer, scene, camera, save, collectSave, env, ctx, dex, attacks: ATTACKS };
+  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, story, stages, storyClues: CLUES, applyQuality, run, step, renderer, scene, camera, save, collectSave, env, ctx, dex, attacks: ATTACKS };
 }
 
 boot();

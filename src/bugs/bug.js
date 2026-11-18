@@ -4,6 +4,7 @@ import { damp, angleDamp, clamp } from '../util.js';
 import { trunkSurface, BIOME_LAIRS } from '../world.js';
 import { BUG_TYPES } from './bugTypes.js';
 import { ABILITIES } from './abilities.js';
+import { wildMove, wildTick, wildRollAway } from './wildMoves.js';
 import { getTamingMethod } from '../taming/index.js';
 import { newGrowth, makeIndividual, allyMaxHp, damageMult, speedMult, addExp, FAINT_SECONDS, REVIVE_RATIO } from '../growth.js';
 
@@ -100,6 +101,9 @@ export class Bug {
     this.model.group.rotation.y = this.yaw;
     scene.add(this.model.group);
     this.gait = 0; // 歩いた距離の合計（脚の動きに使う）
+    this.arc = null; // 野生のひと飛びの最中（wildMoves.js）
+    this.arcCool = 1 + this.rng() * 5; // 次のひと飛びまでの秒数
+    this.curlT = 0; // 丸まってからの経過秒（転がって逃げる動きに使う）
     this.prevX = x;
     this.prevZ = z;
     this.lookA = 0; // 小人を目で追う向き
@@ -216,6 +220,7 @@ export class Bug {
     if (!this.def.curlsWhenScared || this.tamed || this.isEating || this.state === 'curl') return;
     this.state = 'curl';
     this.timer = seconds;
+    this.curlT = 0;
     this.events.push('startled');
   }
 
@@ -224,6 +229,8 @@ export class Bug {
     if (!this.def.flees || this.tamed) return;
     if (this.state !== 'flee') this.events.push('fled');
     this.state = 'flee';
+    if (this.arc && this.arc.mode === 'walk') this.arc = null; // 歩きのジャンプの途中なら、すぐ逃げのジャンプに切りかえる
+    this.arcCool = 0;
     this.timer = this.def.flees.seconds;
     this.fleeFrom.x = fromX;
     this.fleeFrom.z = fromZ;
@@ -511,6 +518,7 @@ export class Bug {
   }
 
   moveToward(tx, tz, speed, dt) {
+    if (wildMove(this, tx, tz, dt)) return; // 野生の虫は、その虫らしい動き（ジャンプなど）で進むことがある
     const dx = tx - this.pos.x;
     const dz = tz - this.pos.z;
     const d = Math.hypot(dx, dz);
@@ -560,9 +568,11 @@ export class Bug {
 
     if (this.state === 'curl') {
       this.timer -= dt;
+      wildRollAway(this, dt, pl.pos.x, pl.pos.z); // ダンゴムシは、丸まってから転がって逃げる
       if (this.timer <= 0) {
         this.state = 'idle';
         this.timer = 1.2;
+        this.rolling = false;
       }
       return;
     }
@@ -796,13 +806,17 @@ export class Bug {
         getTamingMethod(this.def).update(this, dt, ctx);
       }
       const wildFlyer = !this.tamed && !!(this.def.hostile && this.def.hostile.flies); // 空を飛ぶ野生の敵は、高さを自分で決めている
+      const arcing = wildTick(this, dt, ctx.time);
       if (this.isAsleep) {
         this.alt = Math.max(0, this.alt - 10 * dt); // 眠っているときは、空を飛ぶ虫も地面に落ちる
+      } else if (arcing) {
+        // 野生のひと飛びの最中：高さは wildTick が決めている
       } else if (this.def.flutters && !wildFlyer) {
         // ひらひら飛ぶ虫：動いているときは浮かび、止まっているときは地面におりる（仲間も、立ちどまると地面にとまる）
         const fl = this.def.flutters;
         const want = this.tamed ? (this.order === 'stay' || !this.moving ? 0 : fl.follow) : this.moving ? fl.alt : 0;
-        this.alt = damp(this.alt, want, 2.5, dt);
+        const bob = want > 0 && !this.tamed && this.def.wild && this.def.wild.erratic ? Math.sin(ctx.time * 3 + this.home.x) * fl.alt * 0.3 : 0; // ふわふわ上下する
+        this.alt = damp(this.alt, want + bob, 2.5, dt);
         if (this.alt < 0.02) this.alt = 0;
       } else if (this.alt > 0 && !wildFlyer) {
         // 乗っていないときに浮いていたら、ゆっくり地面に降りる

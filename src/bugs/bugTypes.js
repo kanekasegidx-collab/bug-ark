@@ -47,6 +47,7 @@ export const BUG_TYPES = {
     sciName: 'Armadillidium vulgare', // 標本ラベル風の表示に使う学名
     createModel: createPillbugModel,
     nature: 'passive', // 争わない。おどろくと丸くなって身を守る（丸まっている間は、ダメージが半分）
+    wild: { rollAway: { delay: 0.8, seconds: 1.7, speed: 6 } }, // おどろくと、丸まってから転がって逃げる
     hp: 10, // 体力
     drop: 'berry', // 倒されたときに落とす物
     respawn: 90, // 倒されてから、また出てくるまでの時間
@@ -88,6 +89,7 @@ export const BUG_TYPES = {
     sciName: 'Trypoxylus dichotomus',
     createModel: createBeetleModel,
     nature: 'defensive', // 手を出さなければ無害。たたかれると、角で反撃してくる
+    wild: { every: [9, 18], walk: { T: 2.6, H: 6, S: 3.5 } }, // ときどき、短く飛ぶ
     hp: 26,
     drop: 'berry',
     respawn: 120,
@@ -146,6 +148,8 @@ export const BUG_TYPES = {
     sciName: 'Locusta migratoria',
     createModel: createGrasshopperModel,
     nature: 'timid', // こわがりで、すばやく跳ねて逃げる
+    // 野生では、止まってはジャンプして進む。逃げるときは大ジャンプ
+    wild: { stopAndGo: true, walk: { T: 0.8, H: 2.2, S: 5.2, gap: [0.5, 1.8] }, flee: { T: 1.1, H: 5, S: 15, gap: [0.05, 0.2] } },
     hp: 8,
     drop: 'leaf',
     respawn: 90,
@@ -191,6 +195,7 @@ export const BUG_TYPES = {
     sciName: 'Pieris rapae',
     createModel: createButterflyModel,
     nature: 'timid', // とてもこわがり。戦う手段はなく、飛んで逃げる
+    wild: { erratic: true }, // ふらふらと、ゆれながら飛ぶ
     hp: 4,
     drop: 'leaf',
     respawn: 90,
@@ -264,6 +269,7 @@ export const BUG_TYPES = {
     sciName: 'Tenodera aridifolia',
     createModel: createMantisModel,
     nature: 'aggressive', // 待ちぶせの狩人。動くものに、鎌を一撃で振り下ろす
+    wild: { every: [7, 15], walk: { T: 1.8, H: 3, S: 2.8 } }, // ときどき、羽ばたいて滑空する
     hp: 26,
     drop: 'berry',
     respawn: 150,
@@ -354,6 +360,7 @@ export const BUG_TYPES = {
     sciName: 'Luciola cruciata',
     createModel: createFireflyModel,
     nature: 'timid', // 無害で、おとなしい。夜にだけ光って飛ぶ
+    wild: { erratic: true },
     hp: 4,
     drop: 'mushroom',
     respawn: 90,
@@ -388,6 +395,7 @@ export const BUG_TYPES = {
     sciName: 'Plexippus paykulli',
     createModel: createSpiderModel,
     nature: 'aggressive', // 小さな獲物を狩る。気づいた相手に、ぴょんと跳びかかる
+    wild: { every: [3, 8], walk: { T: 0.45, H: 1.6, S: 7 } }, // ときどき、ぴょんと跳ぶ
     hp: 12,
     drop: 'mushroom',
     respawn: 120,
@@ -553,5 +561,9 @@ for (const [id, def] of Object.entries(BUG_TYPES)) {
   for (const key of SIZED) if (def[key] != null) def[key] *= k;
   if (def.camDist != null) def.camDist *= Math.sqrt(k);
   if (def.attack) def.attack.reach *= k;
+  if (def.wild) {
+    for (const key of ['walk', 'flee']) if (def.wild[key]) { def.wild[key].H *= k; def.wild[key].S *= k; }
+    if (def.wild.rollAway) def.wild.rollAway.speed *= k;
+  }
   if (def.ability) for (const key of ['ballRadius', 'standHeight', 'clearRadius']) if (def.ability[key] != null) def.ability[key] *= k;
 }

@@ -65,8 +65,13 @@ export function createHornetModel() {
     wings.push({ mesh: m, side: s });
   }
 
-  function pose({ time = 0, attack = 0, asleep, look: lookAt = 0, moving }) {
-    for (const w of wings) w.mesh.rotation.z = w.side * (asleep ? 0.9 : 0.15 + Math.sin(time * 55) * 0.55);
+  function pose({ time = 0, attack = 0, asleep, look: lookAt = 0, moving, fly = 1 }) {
+    // 飛んでいるときは羽ばたき、地面にいる・眠っているときは、羽を背中に後ろ向きにたたむ
+    const flapping = fly > 0.3 && !asleep;
+    for (const w of wings) {
+      w.mesh.rotation.y = w.side * (flapping ? 0.25 : 1.2);
+      w.mesh.rotation.z = w.side * (flapping ? 0.15 + Math.sin(time * 55) * 0.55 : 0.05);
+    }
     body.position.y = 0.5 + (asleep ? 0 : Math.sin(time * 6) * 0.1);
     body.rotation.x = attack * 0.3 + (moving && !asleep ? 0.12 : 0); // 進むときは前のめり
     body.rotation.z = asleep ? 0.3 : Math.sin(time * 2.3) * 0.05;

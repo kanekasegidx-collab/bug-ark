@@ -1,50 +1,73 @@
-// 物語：「なぜ小さくなったのか」を、手がかりを集めて調べる。
-// 手がかりは、マップのあちこちに置いてある。近づいて「調べる」と、手帳に書きこまれる。
-// 集める順番は自由（最後の「キノコ畑」だけは、条件がある）。記録は save.js でいっしょに保存する。
+// 物語：ここは博士が机の上につくった「箱庭」。なぜ小さくなったのか、どうすればもどれるのかを、手がかりを集めて調べる。
+// 物語は、大きな木の幹に彫られた文字を読むと、はじまる。それまでは、ほかの手がかりは調べられない。
+// 手がかりは、公園の箱と南の箱のあちこちに置いてある。近づいて「調べる」と、手帳に書きこまれる。
+// 最後の「キノコ畑」だけは、条件がある。記録は save.js でいっしょに保存する。
 import * as THREE from 'three';
 import { tint, mergeTinted, lowPolyMaterial } from './util.js';
-import { WORLD, BIOME, heightAt, makeLeafShapeGeometry } from './world.js';
+import { WORLD, BIOME, DOORS, heightAt, trunkSurface, makeLeafShapeGeometry } from './world.js';
+
+// 木に彫られた文字の場所（幹の12角形の、ある面のまんなか。スタート地点のほうを向く面）
+const CARVE_ANGLE = Math.PI / 4;
+const CARVE_Y = 4.4; // 地面からの高さ
+const carveAt = (r) => ({ x: WORLD.tree.x + Math.sin(CARVE_ANGLE) * (WORLD.tree.r + r), z: WORLD.tree.z + Math.cos(CARVE_ANGLE) * (WORLD.tree.r + r) });
+const SLAB = { x: DOORS.park.x - 4, z: DOORS.park.z + 11 }; // 土管のそばの石板
 
 /** 手がかりの一覧（この順番で、手帳に「つぎの手がかり」を出す） */
 export const CLUES = [
   {
+    id: 'carving',
+    title: '大木に彫られた文字',
+    at: carveAt(5.5),
+    range: 7,
+    text: '大きな木の肌に、深く彫りつけた文字がある。\n「ここは公園ではない。机の上の箱の中——わたしがつくった『箱庭』だ。\n日がめぐるのが早いのも、そのためだ。\nこれを読んでいるなら、きみも箱庭に入ってしまったのだろう。　　——博士」',
+    hint: '箱庭……？　博士のほかの手がかりを探そう。スタート地点の近くに、白い紙が落ちている。',
+  },
+  {
     id: 'notebook',
-    title: '手帳の切れはし',
+    title: '博士のメモ',
     at: { x: -5, z: 10 },
     range: 3.4,
-    text: '「……公園のすみで、見たことのないキノコを見つけた。青白く光っている。ルーペで近くから見ようとして——」\nここで字がとぎれている。これは、自分の字だ。小さくなる前に、自分で書いたらしい。',
-    hint: '大きな木の根元には、キノコがたくさん生えている。光るキノコも、そこにあるかもしれない。',
+    text: '博士の字で、こう書いてある。\n「実験メモ。小さな世界でなら、虫たちの一生を早回しで観察できる。一日を、およそ六分にちぢめた。箱庭は、ふたつ。公園の箱と、南の箱。土管でつないである」\nすみに、走り書きがある。「助手くんが箱をのぞきこんだ拍子に、青いキノコの胞子を吸ってしまった。大変だ！」',
+    hint: '青いキノコ……。水たまりのふちに、大きなくつの跡がある。まずそこを調べよう。',
   },
   {
     id: 'footprint',
     title: '大きなくつの跡',
     at: { x: WORLD.puddle.x + 1, z: WORLD.puddle.z + 15 },
     range: 4.5,
-    text: '水たまりのふちのどろに、見上げるほど大きなくつの跡。もようは、自分のくつと同じだ。\nここですべって転び、持ち物をばらまいたらしい。跡は、大きな木のほうから続いている。',
-    hint: '転んだときに、手帳のほかにも何か落としたはずだ。空き缶のあたりで、何かが光っている。',
+    text: '水たまりのふちのどろに、見上げるほど大きなくつの跡。博士が箱を置いたとき、ここを踏んだのだ。\nそのそばに、小さなくつ跡もある。自分のくつと、同じもようだ。ここで転んで、持ち物をばらまいたらしい。',
+    hint: '青白く光るキノコが、大きな木の根元の近くに生えているはずだ。',
   },
   {
     id: 'mushroom',
     title: '青く光るキノコ',
     at: { x: -16.5, z: -15 },
     range: 3.6,
-    text: '青白く光る、小さなキノコの輪。近づくと、胞子がふわりと舞い上がった。\n……体が、ほんの少し、ちぢんだ気がする。このキノコの胞子を吸って、小さくなったのだ。\nでも、こんなキノコは、日本の図鑑にはのっていなかった。',
-    hint: 'このキノコは、どこから来たのだろう。落としたルーペがあれば、もっとよく調べられる。',
+    text: '青白く光る、小さなキノコの輪。博士のメモにあった「ちぢみ茸」だろう。\n近づくと、胞子がふわりと舞い上がった。……体が、ほんの少し、ちぢんだ気がする。\nでも、この箱には、このキノコしか生えていない。もとにもどる方法は、別の箱にあるのかもしれない。',
+    hint: '転んだときに、ルーペを落とした。空き缶のあたりで、何かが光っている。',
   },
   {
     id: 'loupe',
     title: '自分のルーペ',
     at: { x: WORLD.can.x - 14, z: WORLD.can.z + 7 },
     range: 5,
-    text: '自分のルーペが落ちていた。今では、池のように大きい。\nレンズのふちに、赤茶色の土がこびりついている。青いキノコの根元についていた土だ。\nこの公園の土の色ではない。',
-    hint: '赤い土の地面は、東のはずれにある。色のちがう一角を探そう。',
+    text: '自分のルーペが落ちていた。今では、池のように大きい。\nレンズのふちに、赤茶色の土がこびりついている。この公園の土の色ではない。博士のメモにあった「南の箱」の土だろうか。',
+    hint: '東のはずれに、土管がある。そのそばに、何かが立っている。',
+  },
+  {
+    id: 'wall',
+    title: '石の板に彫られた文字',
+    at: { x: SLAB.x - 4.5, z: SLAB.z },
+    range: 5,
+    text: '土管のそばに立つ石の板に、文字が彫ってある。\n「南へ行く者は、この管をくぐれ。南の箱には、外へ出るための手がかりがある。\nただし、あの土地のアリたちは、キノコを何より大切にしている。気をつけて。　　——博士」',
+    hint: '光る目印のついた土管に入ると、南の箱へ行ける。仲間もいっしょに来てくれる。',
   },
   {
     id: 'sign',
     title: '植木鉢の札',
-    at: null, // バイオームができてから決まる（world.biome.sign）
+    at: null, // 南の箱ができてから決まる（world.biome.sign）
     range: 4.5,
-    text: '札には、こう書いてある。「南国の植物。原産地の土ごと植えてあります」\n外国の土にまざって、あのキノコの胞子が運ばれてきたのだ。\nそして、この土といっしょに来たアリは、巣の中でキノコを育てるという。',
+    text: '札には、こう書いてある。「南国の植物。原産地の土ごと植えてあります」\nその土に、青いキノコの胞子が混じっていたのだ。博士は、ちぢみ茸をここで見つけたのだろう。\nそして、この土といっしょに来たアリは、巣の中でキノコを育てるという。',
     hint: 'ハキリアリの巣のわきに、白いキノコの畑がある。キノコにくわしいアリなら、何か知っているかもしれない。',
   },
   {
@@ -56,7 +79,7 @@ export const CLUES = [
     needsAlly: 'leafcutter',
     blocked: 'ハキリアリたちが取りかこんで、畑に近づけない。ハキリアリが仲間にいれば、通してくれそうだ（キノコをあげると仲良くなれる）',
     early: '白いキノコの畑。何か大事なものがありそうだが、まだ何を探せばよいのか分からない（ほかの手がかりを先に集めよう）',
-    text: '仲間のハキリアリが、畑の奥から、金色に光るキノコをくわえてきた。\n青いキノコと、ついになるキノコ——食べると体が「のびる」キノコだ。\nハキリアリは、ちぢむキノコとのびるキノコの両方を、ずっと畑で育ててきたのだった。',
+    text: '仲間のハキリアリが、畑の奥から、金色に光るキノコをくわえてきた。\nちぢみ茸と、ついになるキノコ——食べると体が「のびる」キノコだ。\n博士が南の箱に通っていたのは、これを探すためだったのかもしれない。',
     hint: '',
   },
 ];
@@ -64,16 +87,38 @@ export const CLUES = [
 const ENDING =
   '金色のキノコを手に取った。これを食べれば、元の大きさにもどれる。\n\n' +
   'ふり返ると、仲間の虫たちが、こちらを見上げている。\n' +
-  '小さくなって、はじめて分かったことがある。草むらは森で、水たまりは湖で、虫たちは、たのもしい友だちだった。\n\n' +
+  '箱庭は、博士がつくった小さな世界。でも、虫たちは本物で、いっしょに過ごした時間も本物だった。\n\n' +
   'キノコは、ポケットにしまった。帰ろうと思えば、いつでも帰れる。\n' +
-  'それなら、もう少しだけ——この小さな世界を、冒険していこう。';
+  'それなら、もう少しだけ——この箱庭を、冒険していこう。';
+
+/** 彫り文字の板（透明な地に、彫りこんだように見える文字）。コードで描いた絵を貼る */
+function carvedPlane(lines, w, h, ink = '#2b190c', lit = 'rgba(255,240,210,0.55)') {
+  const cv = document.createElement('canvas');
+  cv.width = 512;
+  cv.height = Math.round((512 * h) / w);
+  const g = cv.getContext('2d');
+  const size = Math.floor((cv.height / (lines.length + 1.6)) * 0.8);
+  g.font = `700 ${size}px "Hiragino Mincho ProN","Yu Mincho","Noto Serif JP","Noto Serif CJK JP",serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  lines.forEach((t, i) => {
+    const y = ((i + 1) * cv.height) / (lines.length + 1);
+    g.fillStyle = lit; // 文字のふちの影（彫りのくぼみ）
+    g.fillText(t, cv.width / 2 + 2, y + 2, cv.width - 20);
+    g.fillStyle = ink;
+    g.fillText(t, cv.width / 2, y, cv.width - 20);
+  });
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+}
 
 export class Story {
   constructor(scene, world) {
     this.world = world;
     this.found = new Set();
     this.done = false; // 結末まで見たか
-    this.events = []; // { kind: 'found' | 'ending', clue }
+    this.events = []; // { kind: 'start' | 'found' | 'ending', clue }
     this.markers = new Map();
     const b = world.biome;
     for (const c of CLUES) {
@@ -93,8 +138,13 @@ export class Story {
     }
   }
 
+  /** 物語がはじまったか（大木の彫り文字を読んだか） */
+  get started() {
+    return this.found.has('carving');
+  }
+
   gemHeight(c) {
-    return c.id === 'sign' ? 9 : c.id === 'loupe' ? 3.2 : 2.6;
+    return c.id === 'sign' ? 9 : c.id === 'loupe' ? 3.2 : c.id === 'carving' ? 11 : c.id === 'wall' ? 9.5 : 2.6;
   }
 
   /** 手がかりの見た目（紙・くつ跡・光るキノコ・ルーペ・金色のキノコ）を置く */
@@ -149,6 +199,42 @@ export class Story {
     leaf.scale(2.2, 1.4, 2.2);
     put(tint(leaf, 0xb5652e), { x: lp.x - 2.5, z: lp.z - 2 }, 0.75, 1.1);
 
+    // 大木の幹に彫られた文字（幹の面にはりつける）
+    const t = WORLD.tree;
+    // 幹は12角形の柱なので、彫り文字の板は、その面（となり合う2つの角を結ぶ平らな面）にぴったり合わせて置く
+    const gy = heightAt(t.x, t.z) + CARVE_Y;
+    const a0 = CARVE_ANGLE - Math.PI / 12 + 1e-5;
+    const a1 = CARVE_ANGLE + Math.PI / 12 - 1e-5;
+    const r0 = trunkSurface(a0, gy);
+    const r1 = trunkSurface(a1, gy);
+    const p0 = { x: Math.sin(a0) * r0, z: Math.cos(a0) * r0 };
+    const p1 = { x: Math.sin(a1) * r1, z: Math.cos(a1) * r1 };
+    const mx = (p0.x + p1.x) / 2;
+    const mz = (p0.z + p1.z) / 2;
+    let nx = p1.z - p0.z;
+    let nz = p0.x - p1.x;
+    if (nx * mx + nz * mz < 0) { nx = -nx; nz = -nz; }
+    const nl = Math.hypot(nx, nz);
+    nx /= nl;
+    nz /= nl;
+    const carve = carvedPlane(['ここは公園ではない。', '机の上の箱の中', '——わたしの「箱庭」だ。', '', '　　　　　　　　博士'], 5.6, 4.2, '#f0dcae', 'rgba(35,18,6,0.85)'); // 彫って白木が見えた色
+    carve.position.set(t.x + mx + nx * 0.12, gy, t.z + mz + nz * 0.12);
+    carve.rotation.y = Math.atan2(nx, nz);
+    scene.add(carve);
+    // 土管のそばの石板（文字が彫ってある）
+    const slabGeo = new THREE.BoxGeometry(1.2, 8, 5.4);
+    slabGeo.translate(0, 4, 0);
+    const slab = new THREE.Mesh(tint(slabGeo, 0x7c7e78, 0xb0b1a8), mat);
+    slab.position.set(SLAB.x, heightAt(SLAB.x, SLAB.z) - 0.3, SLAB.z);
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    scene.add(slab);
+    const slabText = carvedPlane(['南へ行く者は、', 'この管をくぐれ。', '', '　　　　　　博士'], 4.6, 5.4, '#26261f', 'rgba(240,240,230,0.5)');
+    slabText.position.set(SLAB.x - 0.65, heightAt(SLAB.x, SLAB.z) + 4.2, SLAB.z);
+    slabText.rotation.y = -Math.PI / 2;
+    scene.add(slabText);
+    this.world.colliders.push({ x: SLAB.x, z: SLAB.z, r: 2.4 });
+
     const fixed = new THREE.Mesh(mergeTinted(parts), mat);
     fixed.receiveShadow = true;
     fixed.castShadow = true;
@@ -199,7 +285,7 @@ export class Story {
   get nextHint() {
     if (this.done) return '手がかりは、すべて集めた。金色のキノコは、ポケットの中にある。';
     const last = [...CLUES].reverse().find((c) => this.found.has(c.id));
-    if (!last) return 'スタート地点の近くに、白い紙が落ちている。光る目印を探して、「調べる」。';
+    if (!last) return '大きな木の幹に、何かが彫られている。光る目印のところへ行って、「調べる」。';
     if (last.hint) return last.hint;
     const n = this.next;
     return n ? `まだ調べていない場所がある（光る目印を探そう）。` : '';
@@ -213,6 +299,7 @@ export class Story {
     if (player.isMounted && player.mount.alt > 2) return null;
     for (const c of CLUES) {
       if (!c.at || this.found.has(c.id)) continue;
+      if (!this.started && c.id !== 'carving') continue; // 物語は、彫り文字を読むまではじまらない
       if (Math.hypot(c.at.x - player.pos.x, c.at.z - player.pos.z) > c.range) continue;
       if (c.needs && !c.needs.every((id) => this.found.has(id))) return { clue: c, canTake: false, hint: c.early };
       if (c.needsAlly && !bugs.some((b) => b.tamed && b.typeId === c.needsAlly)) return { clue: c, canTake: false, hint: c.blocked };
@@ -225,6 +312,7 @@ export class Story {
   take(clue) {
     if (this.found.has(clue.id)) return false;
     this.found.add(clue.id);
+    if (clue.id === 'carving') this.events.push({ kind: 'start', clue });
     this.events.push({ kind: 'found', clue });
     if (clue.id === 'garden') {
       this.done = true;
@@ -236,7 +324,7 @@ export class Story {
   update(dt, time) {
     for (const [id, m] of this.markers) {
       const c = CLUES.find((x) => x.id === id);
-      m.visible = !this.found.has(id);
+      m.visible = !this.found.has(id) && (this.started || id === 'carving');
       if (!m.visible) continue;
       m.position.y = heightAt(c.at.x, c.at.z) + this.gemHeight(c) + Math.sin(time * 2 + c.at.x) * 0.25;
       m.rotation.y = time * 1.4;
@@ -256,7 +344,7 @@ export class Story {
     const count = `<li class="st-sum">手がかり ${this.found.size} / ${CLUES.length}</li>`;
     const hint = this.nextHint ? `<li class="st-hint"><b>つぎの手がかり</b><p>${esc(this.nextHint)}</p></li>` : '';
     const end = this.done ? `<li class="st st-end"><b>結末</b><p>${esc(ENDING)}</p></li>` : '';
-    const empty = rows.length ? '' : '<li class="st"><p>なぜ小さくなったのか、まだ何も分からない。光る目印を探して、手がかりを集めよう。</p></li>';
+    const empty = rows.length ? '' : '<li class="st"><p>なぜ小さくなったのか、まだ何も分からない。大きな木の幹に、光る目印がある。</p></li>';
     return count + hint + end + [...rows].reverse().join('') + empty;
   }
 
@@ -268,6 +356,9 @@ export class Story {
     if (!data || typeof data !== 'object') return;
     const ids = new Set(CLUES.map((c) => c.id));
     for (const id of Array.isArray(data.found) ? data.found : []) if (ids.has(id)) this.found.add(id);
+    // 前の版の記録：手がかりを見つけていれば、物語ははじまっているものとする
+    if (this.found.size > 0) this.found.add('carving');
+    if (this.found.has('sign') || this.found.has('garden')) this.found.add('wall');
     this.done = !!data.done && this.found.has('garden');
   }
 }

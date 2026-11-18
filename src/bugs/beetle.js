@@ -22,50 +22,53 @@ export function createBeetleModel(rng) {
   const [shellLow, shellHigh] = SHELLS[Math.floor(rng() * SHELLS.length)];
   const add = (bone, geo) => attachToBone(body, bone, geo, shellMat);
 
-  // 胴体（羽の下）・胸は、動かない中心
+  // 胴体（羽の下）・胸は、動かない中心。胸と羽は重ねて、すき間やくびれができないようにする
   const core = makeBone(body, [0, 0, 0]);
   const coreGeo = new THREE.SphereGeometry(1, 8, 5);
-  coreGeo.scale(1.28, 0.55, 1.72);
-  coreGeo.translate(0, BODY_Y + 0.35, -1.15);
+  coreGeo.scale(1.3, 0.55, 1.75);
+  coreGeo.translate(0, BODY_Y + 0.35, -0.95);
   const thorax = new THREE.SphereGeometry(1, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2);
-  thorax.scale(1.2, 0.85, 0.95);
-  thorax.translate(0, BODY_Y + 0.3, 1.5);
+  thorax.scale(1.32, 0.95, 1.1);
+  thorax.translate(0, BODY_Y + 0.25, 1.45);
   const chest = new THREE.SphereGeometry(1, 8, 4);
-  chest.scale(1.12, 0.42, 0.9);
-  chest.translate(0, BODY_Y + 0.3, 1.5);
+  chest.scale(1.15, 0.5, 1.0);
+  chest.translate(0, BODY_Y + 0.25, 1.45);
   add(core, tint(coreGeo, DARK, 0x3a2416));
   add(core, tint(thorax, shellLow, shellHigh));
   add(core, tint(chest, DARK));
-  add(core, bar([0, 1.82, 1.85], [0, 2.55, 2.7], 0.13, shellLow, DARK)); // 胸の短いツノ
+  add(core, bar([0, 1.75, 1.8], [0, 2.4, 2.55], 0.16, shellLow, DARK)); // 胸の短いツノ
 
-  // 頭（長いツノ・目・触角つき）。首を軸にして、ツノをふり上げる
-  const neck = [0, BODY_Y + 0.4, 2.15];
+  // 頭（長いツノ・目・触角つき）。胸の前にもぐりこむ形。首を軸にして、ツノをふり上げる
+  const HZ = 2.68; // 頭の中心の前後位置
+  const neck = [0, BODY_Y + 0.35, 2.1];
   const head = makeBone(core, neck);
-  const headGeo = new THREE.IcosahedronGeometry(0.5, 1);
-  headGeo.scale(1, 0.7, 1);
-  headGeo.translate(0, BODY_Y + 0.42, 2.5);
+  const headGeo = new THREE.IcosahedronGeometry(0.55, 1);
+  headGeo.scale(1.05, 0.7, 1);
+  headGeo.translate(0, BODY_Y + 0.38, HZ);
   add(head, tint(headGeo, DARK, 0x3a2416));
-  add(head, bar([0, 1.15, 2.75], [0, 2.4, 4.05], 0.2, DARK, 0x4a2a16)); // 頭の長いツノ（先が二股）
-  add(head, bar([0, 2.36, 4.0], [0.58, 3.0, 4.42], 0.13, 0x4a2a16, 0x6b3a1c));
-  add(head, bar([0, 2.36, 4.0], [-0.58, 3.0, 4.42], 0.13, 0x4a2a16, 0x6b3a1c));
+  // 頭のツノ：根元が太く、先へむけて反りあがる。先は二股
+  add(head, bar([0, 1.1, HZ + 0.1], [0, 1.65, HZ + 0.85], 0.27, DARK, 0x4a2a16));
+  add(head, bar([0, 1.65, HZ + 0.85], [0, 2.35, HZ + 1.3], 0.21, 0x4a2a16, 0x5a3118));
+  add(head, bar([0, 2.3, HZ + 1.27], [0.6, 2.95, HZ + 1.6], 0.14, 0x5a3118, 0x6b3a1c));
+  add(head, bar([0, 2.3, HZ + 1.27], [-0.6, 2.95, HZ + 1.6], 0.14, 0x5a3118, 0x6b3a1c));
   for (const s of [1, -1]) {
-    const eye = new THREE.IcosahedronGeometry(0.11, 0);
-    eye.translate(s * 0.4, BODY_Y + 0.5, 2.78);
+    const eye = new THREE.IcosahedronGeometry(0.12, 0);
+    eye.translate(s * 0.42, BODY_Y + 0.45, HZ + 0.22);
     add(head, tint(eye, 0x0c0a08));
   }
   const feelers = [];
   for (const s of [1, -1]) {
-    const f = feeler(body, head, [s * 0.32, BODY_Y + 0.38, 2.82], [s * 0.6, BODY_Y + 0.5, 3.05], [s * 0.78, BODY_Y + 0.42, 3.0], 0.05, 0x4a2a16, { origin: neck, material: shellMat });
+    const f = feeler(body, head, [s * 0.32, BODY_Y + 0.33, HZ + 0.42], [s * 0.58, BODY_Y + 0.42, HZ + 0.7], [s * 0.74, BODY_Y + 0.36, HZ + 0.68], 0.06, 0x4a2a16, { origin: neck, material: shellMat });
     feelers.push({ ...f, side: s });
   }
 
-  // かたい前羽（左右に開く）。前のふちを軸にして回す
-  const hinge = [0, BODY_Y + 0.35, 0.62];
+  // かたい前羽（左右に開く）。前のふちを軸にして回す。前のふちは胸の下にもぐらせる
+  const hinge = [0, BODY_Y + 0.35, 0.95];
   const elytra = [];
   for (const s of [1, -1]) {
-    const dome = new THREE.SphereGeometry(1, 5, 4, s > 0 ? Math.PI / 2 : -Math.PI / 2, Math.PI, 0, Math.PI / 2);
-    dome.scale(1.42, 1.0, 1.85);
-    dome.translate(0, hinge[1], hinge[2] - 1.85);
+    const dome = new THREE.SphereGeometry(1, 6, 4, s > 0 ? Math.PI / 2 : -Math.PI / 2, Math.PI, 0, Math.PI / 2);
+    dome.scale(1.45, 1.05, 1.95);
+    dome.translate(0, hinge[1], hinge[2] - 1.95);
     const bone = makeBone(core, hinge);
     add(bone, tint(dome, shellLow, shellHigh));
     elytra.push({ bone, side: s });
@@ -85,27 +88,27 @@ export function createBeetleModel(rng) {
     wings.push({ mesh: m, side: s });
   }
 
-  // 脚（左右3本ずつ）。先に、木につかまるための「かぎ爪」がある
+  // 脚（左右3本ずつ）。本物のカブトムシは、太くて短い脚を胴の下から横へ出し、すねを下へのばす。先に、木につかまるための「かぎ爪」がある
   const legs = [];
   const legPlan = [
-    { z: 1.75, fwd: 0.55 },
-    { z: 0.45, fwd: 0 },
-    { z: -0.85, fwd: -0.65 },
+    { z: 1.55, fwd: 0.5 },
+    { z: 0.4, fwd: 0 },
+    { z: -0.85, fwd: -0.6 },
   ];
   legPlan.forEach((lp, i) => {
     for (const s of [1, -1]) {
-      const root = [s * 0.9, BODY_Y + 0.2, lp.z];
-      const knee = [root[0] + s * 1.15, root[1] + 0.6, lp.z + lp.fwd];
-      const foot = [root[0] + s * 1.6, 0.16, lp.z + lp.fwd * 1.6];
-      const tarsus = [foot[0] + s * 0.42, 0, foot[2] + lp.fwd * 0.3];
-      const leg = jointLeg(body, root, knee, foot, { thick: 0.13, colors: [DARK, 0x33231a], material: shellMat, tarsus, parentBone: core });
-      // となり合う脚が交互に動くようにする（昆虫の歩き方）
+      const root = [s * 0.7, BODY_Y + 0.05, lp.z];
+      const knee = [root[0] + s * 1.0, root[1] + 0.25, lp.z + lp.fwd * 0.9];
+      const foot = [root[0] + s * 1.4, 0.16, lp.z + lp.fwd * 1.6];
+      const tarsus = [foot[0] + s * 0.3, 0, foot[2] + lp.fwd * 0.4];
+      const leg = jointLeg(body, root, knee, foot, { thick: 0.21, colors: [DARK, 0x33231a], material: shellMat, tarsus, parentBone: core });
+      // 3本ずつ組になって動く（右の前・左の中・右の後ろ ／ 左の前・右の中・左の後ろ）。昆虫の「三脚歩行」
       legs.push({ leg, side: s, phase: (i % 2 === 0) === s > 0 ? 0 : Math.PI });
     }
   });
   finishJoints(body);
 
-  const GAIT = { swing: 0.32, lift: 0.42, flex: 0.75, duty: 0.68 };
+  const GAIT = { swing: 0.45, lift: 0.22, flex: 0.42, duty: 0.62 };
   const K = gaitK(GAIT.swing, legs[2].leg.reach, GAIT.duty);
   let sleepK = 0;
 

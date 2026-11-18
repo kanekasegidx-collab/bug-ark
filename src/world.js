@@ -14,10 +14,11 @@ export const WORLD = {
 };
 
 /**
- * バイオーム（ほかとちがう虫がすむ区域）。「南国の花だん」＝だれかが外国の植物の植木鉢を置いていった一角。
+ * 別のステージ「南の箱」（南国の花だん）。博士の箱庭のひとつで、公園の箱とは土管でつながっている。
+ * 同じ世界の、遠くはなれた場所（x=520あたり）に作ってあり、土管に入ると行き来できる。
  * 赤っぽい土に、大きな葉の植物が生え、外国のアリ（ハキリアリ・グンタイアリ）がすんでいる。
  */
-export const BIOME = { x: 70, z: -4, r: 26, name: '南国の花だん' };
+export const BIOME = { x: 520, z: 0, r: 48, name: '南の箱（南国の花だん）' };
 /** 外国のアリのすみか（ハキリアリの巣・グンタイアリのたまり場になっている倒れ木） */
 export const BIOME_LAIRS = {
   leafcutter: { x: BIOME.x - 9, z: BIOME.z + 8 },
@@ -25,6 +26,23 @@ export const BIOME_LAIRS = {
 };
 export const BIOME_POT = { x: BIOME.x + 10, z: BIOME.z - 9, r: 7 };
 export const inBiome = (x, z, margin = 0) => Math.hypot(x - BIOME.x, z - BIOME.z) < BIOME.r + margin;
+
+/** x が南の箱の側なら、南の箱を中心とする円を、そうでなければ公園の円を返す（歩ける範囲） */
+export const stageAt = (x) => (x > 300 ? { id: 'tropic', cx: BIOME.x, cz: BIOME.z, R: BIOME.r + 8 } : { id: 'park', cx: 0, cz: 0, R: WORLD.radius });
+
+/**
+ * 土管の入口（ここに入ると、もう一方の箱へ行ける）。
+ * mouth＝口の位置、face＝口が向いている向き（箱の中心のほう）。管の胴は口の後ろへ10のびる。
+ * trigger＝入ったと判定する場所、arrive＝この入口から出てくる場所。
+ */
+function makeDoor(id, to, x, z, fx, fz) {
+  return { id, to, x, z, fx, fz, trigger: { x: x - fx * 1.8, z: z - fz * 1.8, r: 2.2 }, arrive: { x: x + fx * 7, z: z + fz * 7 } };
+}
+export const DOORS = {
+  park: makeDoor('park', 'tropic', 82, -8, -1, 0),
+  tropic: makeDoor('tropic', 'park', BIOME.x - 40, BIOME.z + 8, 1, 0),
+};
+const nearDoor = (x, z, m = 8) => Object.values(DOORS).some((d) => Math.hypot(x - (d.x - d.fx * 5), z - (d.z - d.fz * 5)) < m + 5);
 
 const SKY_TOP = 0x86c5ea;
 const HAZE = 0xdcefd9; // 遠くのかすみ。霧と地平線の色をそろえる
@@ -165,9 +183,6 @@ function makeTerrain() {
   const dirt = new THREE.Color(0xa98a5a);
   const mud = new THREE.Color(0x6f5f44);
   const far = new THREE.Color(0x4f8a3c);
-  const redSoil = new THREE.Color(0xa0603c);
-  const litter = new THREE.Color(0x5e4631);
-  const soil = new THREE.Color();
   const c = new THREE.Color();
   const p = WORLD.puddle;
   // 面（三角形）ごとに1色で塗ると、ローポリらしい見た目になる
@@ -186,12 +201,6 @@ function makeTerrain() {
     c.lerp(dirt, smoothstep(0.46, 0.34, m) * 0.85);
     const dPuddle = Math.hypot(cx - p.x, cz - p.z);
     c.lerp(mud, smoothstep(15, 9, dPuddle));
-    // 南国の花だん：赤っぽい土に、落ち葉のこげ茶がまだらにまざる
-    const kb = smoothstep(BIOME.r + 3, BIOME.r - 6, Math.hypot(cx - BIOME.x, cz - BIOME.z));
-    if (kb > 0) {
-      soil.copy(redSoil).lerp(litter, smoothstep(0.45, 0.7, noise2(cx * 0.22 + 5, cz * 0.22 + 9)));
-      c.lerp(soil, kb * 0.92);
-    }
     c.lerp(far, smoothstep(WORLD.radius - 2, WORLD.radius + 10, Math.hypot(cx, cz)));
     c.multiplyScalar(0.93 + noise2(cx * 1.7 + 40, cz * 1.7) * 0.14);
     for (let k = 0; k < 3; k++) colors.set([c.r, c.g, c.b], (i + k) * 3);
@@ -202,6 +211,74 @@ function makeTerrain() {
   const mesh = new THREE.Mesh(geo, lowPolyMaterial());
   mesh.receiveShadow = true;
   return mesh;
+}
+
+/** 南の箱の地面：赤っぽい土に、落ち葉のこげ茶がまだらにまざる */
+function makeBiomeTerrain() {
+  const size = 220;
+  const seg = 80;
+  let geo = new THREE.PlaneGeometry(size, size, seg, seg);
+  geo.rotateX(-Math.PI / 2);
+  geo = geo.toNonIndexed();
+  const pos = geo.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  const redSoil = new THREE.Color(0xa0603c);
+  const paleSoil = new THREE.Color(0xb87a4c);
+  const litter = new THREE.Color(0x5e4631);
+  const edge = new THREE.Color(0x4a2c1c);
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i += 3) {
+    let cx = 0;
+    let cz = 0;
+    for (let k = 0; k < 3; k++) {
+      const x = pos.getX(i + k) + BIOME.x;
+      const z = pos.getZ(i + k) + BIOME.z;
+      pos.setXYZ(i + k, x, heightAt(x, z), z);
+      cx += x / 3;
+      cz += z / 3;
+    }
+    c.copy(redSoil).lerp(paleSoil, noise2(cx * 0.3, cz * 0.3));
+    c.lerp(litter, smoothstep(0.45, 0.7, noise2(cx * 0.22 + 5, cz * 0.22 + 9)) * 0.85);
+    c.lerp(edge, smoothstep(BIOME.r + 4, BIOME.r + 22, Math.hypot(cx - BIOME.x, cz - BIOME.z)));
+    c.multiplyScalar(0.93 + noise2(cx * 1.7 + 40, cz * 1.7) * 0.14);
+    for (let k = 0; k < 3; k++) colors.set([c.r, c.g, c.b], (i + k) * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.deleteAttribute('uv');
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, lowPolyMaterial());
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** 土管（コンクリートの大きな排水管）。口のなかは暗く、奥はつきあたり。胴の部分は通りぬけできない */
+function makePipe(door, colliders) {
+  const group = new THREE.Group();
+  const gy = heightAt(door.x, door.z);
+  const R = 5;
+  const len = 10;
+  const body = new THREE.CylinderGeometry(R, R, len, 14, 1, true);
+  body.rotateZ(Math.PI / 2);
+  const mat = lowPolyMaterial({ side: THREE.DoubleSide });
+  const parts = [tint(body, 0x8f9088, 0xc2c2b8)];
+  const rim = new THREE.CylinderGeometry(R + 0.35, R + 0.35, 1.1, 14, 1, true);
+  rim.rotateZ(Math.PI / 2);
+  rim.translate(len / 2 - 0.4, 0, 0);
+  parts.push(tint(rim, 0x6f7068, 0x9a9b92));
+  const back = new THREE.CircleGeometry(R, 14);
+  back.rotateY(-Math.PI / 2);
+  back.translate(-len / 2, 0, 0);
+  parts.push(tint(back, 0x14110f));
+  const mesh = new THREE.Mesh(mergeTinted(parts), mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  // 口が (fx, fz) の向きを向くように、まわす（もとの形は、口が +x 向き）
+  mesh.rotation.y = Math.atan2(-door.fz, door.fx);
+  mesh.position.set(door.x - door.fx * (len / 2 - 0.5), gy + R - 0.9, door.z - door.fz * (len / 2 - 0.5));
+  group.add(mesh);
+  // 胴は、口から少し奥にはいった所から通れなくする
+  for (const k of [6.2, 9.4]) colliders.push({ x: door.x - door.fx * k, z: door.z - door.fz * k, r: 4.7 });
+  return group;
 }
 
 function makeWater() {
@@ -578,6 +655,11 @@ export function createWorld(scene) {
   const sunDir = new THREE.Vector3(0.45, 0.78, 0.36).normalize();
 
   scene.add(makeTerrain());
+  scene.add(makeBiomeTerrain());
+  // 南の箱のまわりにも、赤茶色の平らな地面を敷いておく
+  const farRed = new THREE.Mesh(new THREE.CircleGeometry(300, 24).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x4a2c1c }));
+  farRed.position.set(BIOME.x, -2.5, BIOME.z);
+  scene.add(farRed);
   // 高く飛んだときに地面の端が見えないよう、遠くまで続く平らな地面を下に敷いておく
   const farGround = new THREE.Mesh(new THREE.CircleGeometry(900, 28).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x4f8a3c }));
   farGround.position.y = -2.6;
@@ -592,6 +674,7 @@ export function createWorld(scene) {
   const can = makeCan();
   scene.add(can.mesh);
   colliders.push(...can.colliders);
+  scene.add(makePipe(DOORS.park, colliders)); // 公園の箱の東のはしにある土管（南の箱への入口）
 
   // 石（小人から見ると大岩）
   const rockGeo = makeRockGeometry();
@@ -611,6 +694,7 @@ export function createWorld(scene) {
     const sz = 1.2 + farRng() * 1.7;
     if (Math.hypot(x - WORLD.tree.x, z - WORLD.tree.z) < WORLD.tree.r + 8) continue;
     if (Math.hypot(x - WORLD.can.x, z - WORLD.can.z) < 16) continue;
+    if (nearDoor(x, z, 6)) continue;
     if (Math.hypot(x - WORLD.puddle.x, z - WORLD.puddle.z) < WORLD.puddle.r + 6) continue;
     if (rocks.some(([rx, rz, rs]) => Math.hypot(x - rx, z - rz) < rs + sz + 3)) continue;
     rocks.push([x, z, sz]);
@@ -686,7 +770,8 @@ export function createWorld(scene) {
 
   const inPuddle = (x, z, margin = 0) => Math.hypot(x - p.x, z - p.z) < 10.5 + margin;
   const isFree = (x, z, margin = 0) => {
-    if (Math.hypot(x, z) > WORLD.radius - 1) return false;
+    const st = stageAt(x);
+    if (Math.hypot(x - st.cx, z - st.cz) > st.R - 1) return false;
     for (const c of colliders) if (Math.hypot(x - c.x, z - c.z) < c.r + margin) return false;
     return true;
   };
@@ -738,8 +823,8 @@ export function createWorld(scene) {
         col,
         tone: 0.85 + rng() * 0.3,
       };
-      // 南国の花だんの中には、ふつうの草は生やさない（乱数は同じ回数だけ使い、ほかの場所の並びを変えない）
-      if (!isOuter && inBiome(blade.x, blade.z, -3)) continue;
+      // 土管のまわりには、草を生やさない（乱数は同じ回数だけ使い、ほかの場所の並びを変えない）
+      if (nearDoor(blade.x, blade.z, 2)) continue;
       (isOuter ? outer : inner).push(blade);
     }
   }
@@ -942,13 +1027,12 @@ export function createWorld(scene) {
     const leafGeo = makeTropicalLeafGeometry();
     const leafMat = patchFoliage(lowPolyMaterial({ side: THREE.DoubleSide }), { wind: true, hero: false });
     const leaves = [];
-    const avoid = [pot, BIOME_LAIRS.leafcutter, BIOME_LAIRS.armyant, sign];
-    for (let i = 0, made = 0; i < 300 && made < 20; i++) {
+    const avoid = [pot, BIOME_LAIRS.leafcutter, BIOME_LAIRS.armyant, sign, { x: DOORS.tropic.x - 4, z: DOORS.tropic.z, r: 8 }];
+    for (let i = 0, made = 0; i < 600 && made < 40; i++) {
       const a = br() * Math.PI * 2;
       const d = Math.sqrt(br()) * (BIOME.r - 2);
       const x = BIOME.x + Math.cos(a) * d;
       const z = BIOME.z + Math.sin(a) * d;
-      if (Math.hypot(x, z) > WORLD.radius - 3) continue;
       if (avoid.some((o) => Math.hypot(x - o.x, z - o.z) < (o.r || 5) + 4.5)) continue;
       if (biome.plants.some((o) => Math.hypot(x - o.x, z - o.z) < 6)) continue;
       if (!isFree(x, z, 1.2)) continue;
@@ -959,6 +1043,17 @@ export function createWorld(scene) {
       biome.plants.push({ x, z, size });
       made++;
     }
+    // 南の箱のふちを取りかこむ、背の高い葉のかべ（箱のはてを、ジャングルのように見せる）
+    for (let i = 0; i < 46; i++) {
+      const a = (i / 46) * Math.PI * 2 + br() * 0.1;
+      const d = BIOME.r + 8 + br() * 3;
+      const x = BIOME.x + Math.cos(a) * d;
+      const z = BIOME.z + Math.sin(a) * d;
+      const size = 10 + br() * 4;
+      if (Math.hypot(x - DOORS.tropic.x, z - DOORS.tropic.z) < 13) continue;
+      for (let k = 0; k < 4; k++) leaves.push({ x, z, rot: a + (k - 1.5) * 0.7 + br() * 0.3, s: size * (0.8 + br() * 0.4), tilt: (br() - 0.5) * 0.2, tone: 0.7 + br() * 0.3 });
+    }
+    scene.add(makePipe(DOORS.tropic, colliders)); // 公園の箱へもどる土管
     const leafMesh = new THREE.InstancedMesh(leafGeo, leafMat, leaves.length);
     leaves.forEach((l, i) => {
       dummy.position.set(l.x, heightAt(l.x, l.z) - 0.05, l.z);
@@ -979,7 +1074,7 @@ export function createWorld(scene) {
     biome.cutSpots = [...biome.plants].sort((p1, p2) => Math.hypot(p1.x - nest.x, p1.z - nest.z) - Math.hypot(p2.x - nest.x, p2.z - nest.z)).slice(0, 3);
 
     // 赤い花（南国の花）
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 34; i++) {
       const s = biomeSpot(br, 1.5, (x, z) => !avoid.some((o) => Math.hypot(x - o.x, z - o.z) < (o.r || 4) + 3));
       const h = 4 + br() * 3.5;
       const y = heightAt(s.x, s.z);
@@ -994,7 +1089,7 @@ export function createWorld(scene) {
     }
 
     // 落ちた果物（かじられたマンゴー）
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       const s = biomeSpot(br, 4, (x, z) => inBiome(x, z, -6) && !avoid.some((o) => Math.hypot(x - o.x, z - o.z) < (o.r || 4) + 6));
       const r = 2.4 + br() * 0.9;
       const fruit = new THREE.IcosahedronGeometry(r, 1);
@@ -1063,6 +1158,7 @@ export function createWorld(scene) {
     sunDir,
     mushrooms,
     tree: WORLD.tree,
+    doors: DOORS,
     /** 円の当たり判定：めり込んでいたら外へ押し出す */
     resolve(pos, radius, minR = 0, footY = pos.y) {
       for (const c of colliders) {
@@ -1082,10 +1178,13 @@ export function createWorld(scene) {
           pos.z = c.z + (dz / d) * min;
         }
       }
-      const r = Math.hypot(pos.x, pos.z);
-      if (r > WORLD.radius) {
-        pos.x *= WORLD.radius / r;
-        pos.z *= WORLD.radius / r;
+      const st = stageAt(pos.x);
+      const rx = pos.x - st.cx;
+      const rz = pos.z - st.cz;
+      const r = Math.hypot(rx, rz);
+      if (r > st.R) {
+        pos.x = st.cx + (rx * st.R) / r;
+        pos.z = st.cz + (rz * st.R) / r;
       }
     },
     setGrassShadows(on) {
