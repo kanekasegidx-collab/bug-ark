@@ -2063,12 +2063,16 @@ try {
     await advance(3);
     for (let k = 0; k < 12 && !(await bugInfo(li)).tamed; k++) {
       // 巣の近くで葉を下ろしているところにして、あげている間は立ち止まらせる
-      await game((i) => { const g = window.__bugArk; const b = g.bugs.list[i]; b.timer = Math.max(b.timer, 4); b.carrying = false; b.pos.y = g.world.heightAt(b.pos.x, b.pos.z); g.player.hp = 100; g.player.pos.set(b.pos.x + 1.6, g.world.heightAt(b.pos.x + 1.6, b.pos.z), b.pos.z);
+      await game((i) => { const g = window.__bugArk; const b = g.bugs.list[i]; if (g.inventory.count('mushroom') < 2) g.inventory.add('mushroom', 2); b.timer = Math.max(b.timer, 4); b.carrying = false; b.pos.y = g.world.heightAt(b.pos.x, b.pos.z); g.player.hp = 100; g.player.pos.set(b.pos.x + 1.6, g.world.heightAt(b.pos.x + 1.6, b.pos.z), b.pos.z);
         // ついてきている仲間が、ハキリアリより近くにいると、そちらが相手になってしまうので、少しはなす
         for (const o of g.bugs.list) if (o.tamed && Math.hypot(o.pos.x - b.pos.x, o.pos.z - b.pos.z) < 6) { o.pos.x += 9; o.pos.z += 9; }
       }, li);
       await tap('KeyF');
       await advance(50);
+    }
+    {
+      const lcInfo = await game((i) => { const b = window.__bugArk.bugs.list[i]; return { trust: b.trust, state: b.state, eating: b.isEating, mush: window.__bugArk.inventory.count('mushroom'), type: b.typeId, dead: b.dead, hostile: b.isEnemy }; }, li);
+      if (!lcInfo.trust || lcInfo.trust < 1) console.log('  （参考）ハキリアリの様子：', JSON.stringify(lcInfo));
     }
     check((await bugInfo(li)).tamed, 'ハキリアリは、キノコを3回あげると仲間になる');
     const leaf0 = await game(() => window.__bugArk.inventory.count('leaf'));
