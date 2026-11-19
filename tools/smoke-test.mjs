@@ -2104,71 +2104,7 @@ try {
     check(jaw.army > jaw.ant + 0.2, `グンタイアリは、大あごが長い（体の前のはし：${jaw.army.toFixed(2)}、ふつうのアリ ${jaw.ant.toFixed(2)}）`);
   }
 
-  // ---- 物語：手がかりを集めて、小さくなった理由を調べる ----
-  {
-    const goClue = (id) => game((id) => {
-      const g = window.__bugArk;
-      const clue = g.storyClues.find((x) => x.id === id);
-      if (g.player.mount) g.player.dismount();
-      g.player.pos.set(clue.at.x + 1.2, g.world.heightAt(clue.at.x + 1.2, clue.at.z), clue.at.z);
-      g.rig.focus.copy(g.player.pos); g.rig.yaw = 0.8; g.rig.pitch = 0.45; g.rig.distTarget = 9;
-    }, id);
-    const promptText = () => game(() => document.getElementById('prompts').textContent);
-    await game(() => { const g = window.__bugArk; g.story.found.clear(); g.story.done = false; });
-    const free = await game(() => {
-      const g = window.__bugArk;
-      return g.storyClues.every((c) => c.at && (Math.hypot(c.at.x, c.at.z) < 98 || Math.hypot(c.at.x - 520, c.at.z) < 54) && (c.id === 'sign' || g.world.isFree(c.at.x + 1.2, c.at.z, 0.3)));
-    });
-    check(free && (await game(() => window.__bugArk.storyClues.length)) === 8, '手がかりは8つあり、どれも歩いて行ける場所にある');
-    // 物語は、大木の彫り文字を読むまではじまらない
-    await goClue('notebook');
-    await advance(4);
-    check(!(await promptText()).includes('調べる') && !(await game(() => window.__bugArk.story.started)), '彫り文字を読むまでは、ほかの手がかりを調べられない');
-    await goClue('carving');
-    await advance(4);
-    check((await promptText()).includes('大木に彫られた文字を調べる'), '大木の幹に近づくと、彫られた文字を調べられる');
-    await shot('52-carving');
-    await tap('KeyK');
-    await advance(3);
-    check(await game(() => window.__bugArk.story.started && document.getElementById('toasts').textContent.includes('ゆがんだ')), '彫り文字を読むと、空がゆがんで見え、物語がはじまる');
-    await tap('KeyU'); // 手帳を閉じる
-    await goClue('notebook');
-    await advance(4);
-    check((await promptText()).includes('博士のメモを調べる'), '手がかりに近づくと、「調べる」の案内が出る');
-    await shot('52-clue');
-    await tap('KeyK');
-    await advance(3);
-    const st1 = await game(() => ({ has: window.__bugArk.story.has('notebook'), open: !document.getElementById('story').hidden, text: document.getElementById('story-list').textContent }));
-    check(st1.has && st1.open && st1.text.includes('博士の字で') && st1.text.includes('つぎの手がかり'), 'Kキーで調べると、手帳に書きこまれ、つぎの手がかりが分かる');
-    await shot('53-journal');
-    await tap('KeyU');
-    check(await game(() => document.getElementById('story').hidden), 'Uキーで、手がかりの手帳を閉じたり開いたりできる');
-    // キノコ畑は、ほかの手がかりと、ハキリアリの仲間がそろうまで調べられない
-    await goClue('garden');
-    await advance(4);
-    check((await promptText()).includes('ほかの手がかりを先に'), 'キノコ畑は、先にほかの手がかりを集めないと調べられない');
-    for (const id of ['footprint', 'mushroom', 'loupe', 'wall', 'sign']) {
-      await goClue(id);
-      await advance(4);
-      await tap('KeyK');
-      await advance(3);
-      if (id === 'loupe') await shot('54-loupe');
-    }
-    check(await game(() => window.__bugArk.story.found.size === 7), '残りの手がかりも、順番に関係なく集められる（7つ）');
-    await game(() => { const g = window.__bugArk; g.__lc = g.bugs.list.filter((b) => b.typeId === 'leafcutter' && b.tamed); for (const b of g.__lc) b.tamed = false; });
-    await goClue('garden');
-    await advance(4);
-    check((await promptText()).includes('ハキリアリが仲間にいれば'), 'ハキリアリの仲間がいないと、キノコ畑には近づけない');
-    await game(() => { const g = window.__bugArk; for (const b of g.__lc) b.tamed = true; });
-    await advance(4);
-    await tap('KeyK');
-    await advance(3);
-    const end = await game(() => ({ done: window.__bugArk.story.done, text: document.getElementById('story-list').textContent, saved: window.__bugArk.collectSave().story }));
-    check(end.done && end.text.includes('結末') && end.text.includes('のびる'), 'ハキリアリの仲間がいると、金色のキノコが見つかり、結末が読める');
-    check(end.saved.found.length === 8 && end.saved.done === true, '物語の進み具合は、記録に保存される');
-    await shot('55-ending');
-    await tap('KeyU');
-  }
+  // （物語は、シナリオが決まるまで、ゲームから外してある）
   await shield(false);
 
   // ---- 第10段階：別ステージ（土管）と、野生の虫の固有の動き ----

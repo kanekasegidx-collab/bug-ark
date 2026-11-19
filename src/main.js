@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { Input } from './input.js';
 import { createWorld, WORLD, BIOME, inBiome, stageAt } from './world.js';
 import { Stages, STAGE_NAMES } from './stages.js';
-import { Story, CLUES } from './story.js';
 import { Player } from './player.js';
 import { CameraRig } from './camera.js';
 import { Pickups, ITEMS, ITEM_ORDER, RECIPES } from './items.js';
@@ -84,7 +83,6 @@ function boot() {
   };
   const ctx = { player, world, inventory, bugs, pickups, env, time: 0 };
   const dex = new Dex(); // 虫の図鑑
-  const story = new Story(scene, world); // 物語（手がかり集め）
   const stages = new Stages(scene, world, player, rig); // 箱（ステージ）の行き来：土管
   stages.allies = bugs.list;
 
@@ -99,7 +97,6 @@ function boot() {
       bugs: bugs.list.map((b) => ({ id: b.typeId, tamed: b.tamed, trust: b.tamed ? 1 : round(b.trust), g: b.tamed ? b.growth : undefined, x: round(b.pos.x), z: round(b.pos.z), order: b.order })),
       built: builder.placed.map((it) => ({ id: it.id, x: round(it.x), z: round(it.z), yaw: round(it.yaw) })),
       flags: { everRode: state.everRode, everFlew: state.everFlew, biomeSeen: !!state.biomeSeen },
-      story: story.toSave(),
       dex: dex.toSave(),
       clock: Math.round(env.clock * 100) / 100,
     };
@@ -154,7 +151,6 @@ function boot() {
       state.everRode = !!(data.flags && data.flags.everRode);
       state.everFlew = !!(data.flags && data.flags.everFlew);
       state.biomeSeen = !!(data.flags && data.flags.biomeSeen);
-      story.load(data.story);
       if (Number.isFinite(data.clock) && data.clock >= 0 && data.clock < 24) env.clock = data.clock;
       return true;
     } catch {
@@ -320,9 +316,6 @@ function boot() {
       return `大きな木の根元にいる${name}を、道具で気絶させよう（Qキーか左クリック）`;
     }
     if (tough.some((b) => b.tamed) && !state.everFlew) return 'カブトムシに乗って、Spaceキーを押しつづけると空を飛べる';
-    // ひととおり遊び方が分かったら、物語の手がかり集めを案内する
-    if (!story.started) return story.nextHint;
-    if (!story.done) return `なぜ小さくなったのか調べよう（Uキーで手帳）。${story.nextHint}`;
     return '自由に探検しよう。Bキーで建築、Cキーで道具作り。石には、押しつづけるとよじ登れる。野生の虫の気性は、虫ごとにちがう';
   }
 
@@ -424,7 +417,6 @@ function boot() {
     if (input.wasPressed('KeyC')) hud.toggleCraft();
     if (input.wasPressed('KeyL')) hud.toggleGrowth(bugs.list);
     if (input.wasPressed('KeyJ')) hud.toggleDex(dex);
-    if (input.wasPressed('KeyU')) hud.toggleStory(story);
     if (input.wasPressed('KeyN')) {
       sfx.muted = !sfx.muted;
       hud.toast(sfx.muted ? '音を切った' : '音を入れた');
@@ -793,31 +785,6 @@ function boot() {
         }
       }
     }
-    // 物語の手がかり：近くにあれば「調べる」
-    story.update(dt, state.time);
-    const clueNear = builder.active ? null : story.near(player, bugs.list);
-    if (clueNear) {
-      if (clueNear.canTake) {
-        prompts.unshift({ keyLabel: 'K', text: `${clueNear.clue.title}を調べる` });
-        if (input.wasPressed('KeyK')) story.take(clueNear.clue);
-      } else prompts.unshift({ hint: clueNear.hint });
-    }
-    for (const ev of story.events) {
-      if (ev.kind === 'start') {
-        // 彫り文字を読むと、空がゆがんで見える。ここから物語がはじまる
-        sfx.play('tame');
-        stages.flicker();
-        hud.toast('……空が、いっしゅん、ゆがんだ。日がめぐるのが早いのは、そのせいだったのか', 'good');
-      } else if (ev.kind === 'found') {
-        sfx.play('tame');
-        hud.toast(`手がかり「${ev.clue.title}」を手帳に書きこんだ`, 'good');
-        hud.toggleStory(story, ev.clue.id);
-        save();
-      } else if (ev.kind === 'ending') {
-        hud.toast('小さくなった理由が、すべて分かった', 'good');
-      }
-    }
-    story.events.length = 0;
     // 土管：ステージ（箱）の移動
     stages.update(dt, state.time);
     const doorNear = stages.phase ? null : stages.nearDoor();
@@ -924,7 +891,7 @@ function boot() {
   requestAnimationFrame(frame);
 
   // 動作確認用（開発時にブラウザのコンソールや自動テストから中を見るための窓口）
-  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, story, stages, storyClues: CLUES, applyQuality, run, step, renderer, scene, camera, save, collectSave, env, ctx, dex, attacks: ATTACKS };
+  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, stages, applyQuality, run, step, renderer, scene, camera, save, collectSave, env, ctx, dex, attacks: ATTACKS };
 }
 
 boot();

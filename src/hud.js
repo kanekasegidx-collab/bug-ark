@@ -59,8 +59,6 @@ export class Hud {
       craftList: $('craft-list'),
       dex: $('dex'),
       dexList: $('dex-list'),
-      story: $('story'),
-      storyList: $('story-list'),
       growth: $('growth'),
       growthList: $('growth-list'),
       build: $('build'),
@@ -319,7 +317,6 @@ export class Hud {
     this.el.inventory.hidden = !this.el.inventory.hidden;
     if (!this.el.inventory.hidden) {
       this.el.craft.hidden = true;
-      this.el.story.hidden = true;
     }
   }
 
@@ -327,7 +324,6 @@ export class Hud {
     this.el.craft.hidden = !this.el.craft.hidden;
     if (!this.el.craft.hidden) {
       this.el.inventory.hidden = true;
-      this.el.story.hidden = true;
     }
   }
 
@@ -338,21 +334,7 @@ export class Hud {
       this.el.inventory.hidden = true;
       this.el.craft.hidden = true;
       this.el.growth.hidden = true;
-      this.el.story.hidden = true;
       this.el.dexList.innerHTML = dex.html();
-    }
-  }
-
-  /** 手がかりの手帳を開く／閉じる。newId を渡すと、その手がかりを目立たせて、かならず開く */
-  toggleStory(story, newId = null) {
-    this.el.story.hidden = newId ? false : !this.el.story.hidden;
-    if (!this.el.story.hidden) {
-      this.el.inventory.hidden = true;
-      this.el.craft.hidden = true;
-      this.el.growth.hidden = true;
-      this.el.dex.hidden = true;
-      this.el.storyList.innerHTML = story.html(newId);
-      this.el.story.scrollTop = 0;
     }
   }
 
@@ -363,7 +345,6 @@ export class Hud {
       this.el.inventory.hidden = true;
       this.el.craft.hidden = true;
       this.el.dex.hidden = true;
-      this.el.story.hidden = true;
       this.renderGrowth(list);
     }
   }
