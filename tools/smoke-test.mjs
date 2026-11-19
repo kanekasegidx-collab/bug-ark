@@ -1413,7 +1413,11 @@ try {
     await advance(3);
     await clearAround(i, 12); // 近くのほかの虫が、餌の相手になってしまわないように
     for (let k = 0; k < 6 && !(await stateOf(i)).tamed; k++) {
-      await game((index) => { const g = window.__bugArk; g.player.hp = 100; g.bugs.list[index].sleepTimer = Math.max(g.bugs.list[index].sleepTimer, 10); }, i);
+      await game((index) => {
+        const g = window.__bugArk; const t = g.bugs.list[index]; g.player.hp = 100; t.sleepTimer = Math.max(t.sleepTimer, 10);
+        // さっき仲間にした虫がそばにいると、餌の相手がそちらになってしまうので、少しはなす
+        for (const o of g.bugs.list) if (o !== t && o.tamed && Math.hypot(o.pos.x - t.pos.x, o.pos.z - t.pos.z) < 9) { o.pos.x += 14; o.pos.z += 14; }
+      }, i);
       await tap('KeyF');
       await advance(45);
     }
