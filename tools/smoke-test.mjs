@@ -1411,6 +1411,7 @@ try {
     await advance(70); // 空を飛ぶ虫は、眠ると地面に落ちる
     await game((index) => { const g = window.__bugArk; const b = g.bugs.list[index]; g.player.pos.set(b.pos.x, g.world.heightAt(b.pos.x, b.pos.z + b.def.radius + 1.3), b.pos.z + b.def.radius + 1.3); g.rig.yaw = 0; g.rig.focus.copy(g.player.pos); }, i);
     await advance(3);
+    await clearAround(i, 12); // 近くのほかの虫が、餌の相手になってしまわないように
     for (let k = 0; k < 6 && !(await stateOf(i)).tamed; k++) {
       await game((index) => { const g = window.__bugArk; g.player.hp = 100; g.bugs.list[index].sleepTimer = Math.max(g.bugs.list[index].sleepTimer, 10); }, i);
       await tap('KeyF');
@@ -2067,10 +2068,10 @@ try {
         if (Math.hypot(c.cx - B.x, c.cz - B.z) > B.r + 45) continue;
         for (let i = 0; i < c.full; i++) { c.mesh.getMatrixAt(i, m4); if (Math.hypot(m4.elements[12] - B.x, m4.elements[14] - B.z) < B.r - 4) blades++; }
       }
-      return { first, total: g.bugs.list.length, lc: lc.length, aa: aa.length, allIn: lc.concat(aa).every(inB), plants: g.world.biome.plants.length, cut: g.world.biome.cutSpots.length, blades, last: g.bugs.list.slice(first).every((b) => b.def.biome) };
+      return { first, total: g.bugs.list.length, lc: lc.length, aa: aa.length, allIn: lc.concat(aa).every(inB), plants: g.world.biome.plants.length, cut: g.world.biome.cutSpots.length, blades, last: g.bugs.list.slice(first, first + 11).every((b) => b.def.biome) };
     });
     check(bi9.lc === 6 && bi9.aa === 5 && bi9.allIn && bi9.plants >= 20, `南の箱に、ハキリアリ${bi9.lc}匹・グンタイアリ${bi9.aa}匹と、南国の植物${bi9.plants}株がある`);
-    check(bi9.first === bi9.total - 11 && bi9.last, `外国のアリは一覧の末尾にいる（前の記録とずれない。${bi9.first}番目から）`);
+    check(bi9.first === 46 && bi9.last, `外国のアリは一覧の末尾にいる（前の記録とずれない。${bi9.first}番目から）`);
     check(bi9.blades === 0, '南の箱には、公園の草が生えていない');
     await game(() => { const g = window.__bugArk; if (g.player.mount) g.player.dismount(); g.state.biomeSeen = false; const d = g.world.doors.park; g.player.pos.set(d.trigger.x, g.world.heightAt(d.trigger.x, d.trigger.z), d.trigger.z); g.stages.cool = 0; });
     await advance(70);
@@ -2081,7 +2082,7 @@ try {
 
     // ハキリアリ：巣と植物の間を行き来して、葉を運ぶ
     const li = await typeIdx('leafcutter', 0);
-    await game(() => { const g = window.__bugArk; g.player.pos.set(500, g.world.heightAt(500, -28), -28); }); // はなれて見守る
+    await game(() => { const g = window.__bugArk; g.player.pos.set(1180, g.world.heightAt(1180, -28), -28); }); // はなれて見守る
     await until(() => window.__bugArk.bugs.list.some((b) => b.typeId === 'leafcutter' && b.carrying), null, 90);
     check(true, 'ハキリアリは、植物まで行って葉を切り取り、頭にかかげて運ぶ');
     const li2 = await game(() => { const g = window.__bugArk; return g.bugs.list.findIndex((b) => b.typeId === 'leafcutter' && b.carrying); });

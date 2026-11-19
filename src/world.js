@@ -1110,7 +1110,7 @@ export function createWorld(scene) {
     let rockN = 0;
     for (let i = 0; i < 2500 && rockN < WILD_ROCKS; i++) {
       const q = ringPoint(wr, WILD_MIN + 4, WILD_MAX);
-      const sz = 1.1 + wr() * wr() * 4.2;
+      const sz = 1.1 + wr() * wr() * 2.3; // 登れる高さにおさまる大きさ
       const sy = sz * (0.55 + wr() * 0.2);
       const sx = sz * (0.85 + wr() * 0.25);
       const ry = wr() * Math.PI * 2;
