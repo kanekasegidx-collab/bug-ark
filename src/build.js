@@ -21,6 +21,7 @@ function leaf(scaleX, scaleY, scaleZ, color, colorTop) {
 /**
  * 建てられる物の一覧。新しい物を足すときは、ここに1つ追加する。
  *   needs     … 必要な材料
+ *   link      … つなぎ目までの半分の長さ [横, 奥行き]。2個目からは、置いた物のつなぎ目に、この長さぶん離して連結する
  *   colliders … 通り抜けできない場所（置いた物から見た位置 x, z と半径）
  *   marker    … true なら、遠くからでも場所が分かる目印を画面に出す
  */
@@ -29,6 +30,7 @@ export const PIECES = {
     name: '木の柵',
     desc: '虫の囲いや、拠点の仕切りに。',
     needs: { twig: 2 },
+    link: [1.7, 0.4],
     colliders: [[-1.1, 0, 0.5], [0, 0, 0.5], [1.1, 0, 0.5]],
     make() {
       const parts = [post(-1.4, 0, 1.35), post(0, 0, 1.35), post(1.4, 0, 1.35)];
@@ -44,6 +46,7 @@ export const PIECES = {
     name: '葉っぱの屋根',
     desc: '4本の柱に葉っぱをのせた、雨よけ。',
     needs: { leaf: 3, twig: 2 },
+    link: [1.7, 1.5],
     colliders: [[-1.35, -1.15, 0.24], [1.35, -1.15, 0.24], [-1.35, 1.15, 0.24], [1.35, 1.15, 0.24]],
     make() {
       const parts = [post(-1.35, -1.15, 2.45), post(1.35, -1.15, 2.45), post(-1.35, 1.15, 2.2), post(1.35, 1.15, 2.2)];
@@ -62,6 +65,7 @@ export const PIECES = {
     name: '葉っぱの寝床',
     desc: 'やわらかい寝床。たおれたとき、ここで目をさます。',
     needs: { leaf: 3 },
+    link: [1.0, 1.0],
     colliders: [],
     make() {
       const parts = [];
@@ -79,6 +83,7 @@ export const PIECES = {
     name: '目印の旗',
     desc: '立てると、遠くからでも場所が分かる。',
     needs: { twig: 1, leaf: 1 },
+    link: [0.9, 0.9],
     colliders: [[0, 0, 0.18]],
     marker: true,
     make() {
@@ -94,6 +99,9 @@ export const PIECES = {
 export const PIECE_ORDER = ['fence', 'roof', 'bed', 'flag'];
 
 const PLACE_DIST = 3.4; // 小人の何歩先に置くか
+const LINK_REACH = 10; // 狙った場所から、これ以内のつなぎ目だけを候補にする
+const GUIDE_RANGE = 28; // 小人からこの範囲の、置いた物のつなぎ目を光らせる
+const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]; // 置いた物から見た、4つのつなぎ目の向き（右・左・奥・手前）
 const ROT_STEP = Math.PI / 8;
 const solidMat = lowPolyMaterial({ side: THREE.DoubleSide });
 const ghostOk = new THREE.MeshBasicMaterial({ color: 0x8dffa0, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
@@ -116,6 +124,20 @@ export class Builder {
     this.reason = '';
     this.spot = { x: 0, z: 0, yaw: 0 };
     scene.add(this.ghost);
+    this.turn = 0; // 連結するとき、4方向（90度ごと）のどれを向けるか
+    this.note = ''; // 案内の文（置けない理由ではなく、いまの状態の説明）
+    this.link = null; // いま吸いついているつなぎ目 { item, side }
+    // つなぎ目の目印（光る小さなひし形）。選ばれたつなぎ目は、大きな黄色で出す
+    const dia = new THREE.OctahedronGeometry(0.22, 0);
+    this.guides = new THREE.InstancedMesh(dia, new THREE.MeshBasicMaterial({ color: 0x7fe8d0, transparent: true, opacity: 0.9, depthWrite: false }), 96);
+    this.guides.frustumCulled = false;
+    this.guides.visible = false;
+    this.guides.count = 0;
+    scene.add(this.guides);
+    this.pick = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), new THREE.MeshBasicMaterial({ color: 0xffe27a, transparent: true, opacity: 0.95, depthWrite: false }));
+    this.pick.visible = false;
+    scene.add(this.pick);
+    this.dummy = new THREE.Object3D();
   }
 
   get pieceId() {
@@ -133,7 +155,11 @@ export class Builder {
 
   setActive(on) {
     this.active = on;
-    if (!on) this.ghost.visible = false;
+    if (!on) {
+      this.ghost.visible = false;
+      this.guides.visible = false;
+      this.pick.visible = false;
+    }
   }
 
   select(i) {
@@ -142,6 +168,7 @@ export class Builder {
 
   rotate(dir) {
     this.rot += dir * ROT_STEP;
+    this.turn = (this.turn + dir + 4) % 4; // 連結しているときは、90度ずつ
   }
 
   canAfford(inventory, id = this.pieceId) {
@@ -169,26 +196,129 @@ export class Builder {
     return true;
   }
 
-  /** 毎フレーム：置く場所の見本（半透明）を、小人の正面に出す */
+  /** 置いた物 it の、side 番目（0右 1左 2奥 3手前）のつなぎ目の、世界での位置と向き */
+  socketOf(it, side) {
+    const [lx, lz] = SIDES[side];
+    const d = this.toWorld(lx, lz, { x: 0, z: 0, yaw: it.yaw });
+    const h = side < 2 ? it.def.link[0] : it.def.link[1];
+    return { x: it.x + d.x * h, z: it.z + d.z * h, dx: d.x, dz: d.z, h };
+  }
+
+  /** そのつなぎ目に、いま選んでいる部品を連結したときの、置き場所（向きは turn で決まる） */
+  linkSpot(it, side) {
+    const sk = this.socketOf(it, side);
+    const yaw = it.yaw + this.turn * (Math.PI / 2);
+    // 連結する側から見て、相手（置いた物）の向きは -(dx,dz)。その向きの、自分の半分の長さを使う
+    const c = Math.cos(yaw);
+    const sn = Math.sin(yaw);
+    const wx = -sk.dx;
+    const wz = -sk.dz;
+    const lx = wx * c - wz * sn;
+    const lz = wx * sn + wz * c;
+    const my = this.piece.link;
+    const h2 = Math.abs(lx) > Math.abs(lz) ? my[0] : my[1];
+    return { x: it.x + sk.dx * (sk.h + h2), z: it.z + sk.dz * (sk.h + h2), yaw };
+  }
+
+  /** そのつなぎ目は、もう別の物でふさがっているか */
+  socketTaken(it, side) {
+    const sk = this.socketOf(it, side);
+    for (const o of this.placed) {
+      if (o === it) continue;
+      if (Math.hypot(o.x - sk.x, o.z - sk.z) < 1.3) return true;
+    }
+    return false;
+  }
+
+  /** 毎フレーム：置く場所の見本（半透明）を出す。1個目は自由、2個目からは、置いた物のつなぎ目に吸いつく */
   update(ctx, camYaw) {
     if (!this.active) return;
     const pl = ctx.player;
     const spot = this.spot;
-    spot.x = pl.pos.x - Math.sin(camYaw) * PLACE_DIST;
-    spot.z = pl.pos.z - Math.cos(camYaw) * PLACE_DIST;
-    spot.yaw = camYaw + this.rot;
+    const aimX = pl.pos.x - Math.sin(camYaw) * PLACE_DIST;
+    const aimZ = pl.pos.z - Math.cos(camYaw) * PLACE_DIST;
     if (this.ghostId !== this.pieceId) {
       this.ghostId = this.pieceId;
       this.ghost.geometry = this.geometry(this.pieceId);
     }
-    const free = this.spotFree(ctx, spot);
     const afford = this.canAfford(ctx.inventory);
-    this.ok = free && afford;
-    this.reason = !afford ? '材料が足りない' : !free ? 'ここには置けない' : '';
+    this.link = null;
+    let free;
+    let reasonFree;
+    if (this.placed.length === 0) {
+      // 1個目：好きな場所に、好きな向きで置ける
+      spot.x = aimX;
+      spot.z = aimZ;
+      spot.yaw = camYaw + this.rot;
+      this.note = '1個目は、好きな場所に置ける。2個目からは、置いた物につなげて広げる';
+      free = this.spotFree(ctx, spot);
+      reasonFree = 'ここには置けない';
+      this.guides.visible = false;
+      this.pick.visible = false;
+    } else {
+      // 2個目から：置いた物の、あいているつなぎ目のうち、狙った場所にいちばん近いものに吸いつく
+      let best = null;
+      const marks = [];
+      for (const it of this.placed) {
+        if (Math.hypot(it.x - pl.pos.x, it.z - pl.pos.z) > GUIDE_RANGE + 10) continue;
+        for (let side = 0; side < 4; side++) {
+          if (this.socketTaken(it, side)) continue;
+          const sk = this.socketOf(it, side);
+          if (Math.hypot(sk.x - pl.pos.x, sk.z - pl.pos.z) < GUIDE_RANGE) marks.push(sk, it);
+          const cand = this.linkSpot(it, side);
+          const d = Math.hypot(cand.x - aimX, cand.z - aimZ);
+          if (d > LINK_REACH) continue;
+          const ok = this.spotFree(ctx, cand);
+          const score = d + (ok ? 0 : 100); // 置ける場所を優先する
+          if (!best || score < best.score) best = { score, it, side, cand, ok, sk };
+        }
+      }
+      this.showGuides(marks, best);
+      if (best) {
+        spot.x = best.cand.x;
+        spot.z = best.cand.z;
+        spot.yaw = best.cand.yaw;
+        this.link = { item: best.it, side: best.side };
+        free = best.ok;
+        reasonFree = 'ここは、ほかの物や虫とぶつかる（Zで向きを変えるか、別のつなぎ目へ）';
+        this.note = 'つなぎ目に吸いつく。Z・Xで向きを変える';
+      } else {
+        spot.x = aimX;
+        spot.z = aimZ;
+        spot.yaw = camYaw + this.rot;
+        free = false;
+        reasonFree = '光るつなぎ目に近づいて、そこへつなげよう';
+        this.note = '2個目からは、置いた物のつなぎ目（光る印）につなげて広げる';
+      }
+    }
+    this.ok = !!free && afford;
+    this.reason = !afford ? '材料が足りない' : !free ? reasonFree : '';
     this.ghost.material = this.ok ? ghostOk : ghostBad;
     this.ghost.position.set(spot.x, this.world.heightAt(spot.x, spot.z), spot.z);
     this.ghost.rotation.set(0, spot.yaw, 0);
     this.ghost.visible = true;
+  }
+
+  /** つなぎ目の光る印を、並べなおす（選ばれたつなぎ目は、大きな黄色） */
+  showGuides(marks, best) {
+    const n = Math.min(marks.length / 2, 96);
+    const t = performance.now() * 0.003;
+    for (let i = 0; i < n; i++) {
+      const sk = marks[i * 2];
+      this.dummy.position.set(sk.x, this.world.heightAt(sk.x, sk.z) + 0.9 + Math.sin(t + i) * 0.08, sk.z);
+      this.dummy.rotation.set(0, t + i, 0);
+      this.dummy.scale.setScalar(1);
+      this.dummy.updateMatrix();
+      this.guides.setMatrixAt(i, this.dummy.matrix);
+    }
+    this.guides.count = n;
+    this.guides.instanceMatrix.needsUpdate = true;
+    this.guides.visible = n > 0;
+    if (best) {
+      this.pick.position.set(best.sk.x, this.world.heightAt(best.sk.x, best.sk.z) + 1.0 + Math.sin(t * 2) * 0.1, best.sk.z);
+      this.pick.rotation.y = t * 1.5;
+      this.pick.visible = true;
+    } else this.pick.visible = false;
   }
 
   /** 見本の場所に、実際に置く */

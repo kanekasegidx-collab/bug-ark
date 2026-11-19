@@ -2,7 +2,7 @@
 // 土管の口の奥へ歩いて入ると、画面が暗くなって、もう一方の箱の土管から出てくる。
 // 仲間（ついてきている虫）もいっしょに移る。「待機」を言いつけた仲間は、その場に残る。
 import * as THREE from 'three';
-import { DOORS, BIOME, heightAt } from './world.js';
+import { DOORS, BIOME, heightAt, stageAt } from './world.js';
 
 const FADE_OUT = 0.45; // 暗くなる秒数
 const FADE_IN = 0.55; // 明るくなる秒数
@@ -33,7 +33,7 @@ export class Stages {
   /** いま居る箱（'park' か 'tropic'） */
   get current() {
     const p = this.player.mount ? this.player.mount.pos : this.player.pos;
-    return p.x > 300 ? 'tropic' : 'park';
+    return stageAt(p.x).id;
   }
 
   /** 近くにある土管（案内を出すために使う）。なければ null */

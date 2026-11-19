@@ -168,11 +168,11 @@ export class Hud {
 
   /** 建築の一覧（どれを選んでいるか、材料が足りているか）を表示に反映する */
   renderBuild(builder, inventory) {
-    const key = `${builder.active}|${builder.index}|${builder.reason}|${PIECE_ORDER.map((id) => Object.keys(PIECES[id].needs).map((item) => inventory.count(item)).join(',')).join(';')}`;
+    const key = `${builder.active}|${builder.index}|${builder.reason}|${builder.note}|${PIECE_ORDER.map((id) => Object.keys(PIECES[id].needs).map((item) => inventory.count(item)).join(',')).join(';')}`;
     if (key === this.buildKey) return;
     this.buildKey = key;
     this.el.build.hidden = !builder.active;
-    this.el.buildNote.textContent = builder.reason;
+    this.el.buildNote.textContent = builder.reason || builder.note;
     PIECE_ORDER.forEach((id, i) => {
       const row = this.buildRows[i];
       row.classList.toggle('selected', i === builder.index);

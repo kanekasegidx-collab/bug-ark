@@ -7,7 +7,8 @@ import { mulberry32, clamp, lerp, damp, smoothstep, noise2, tint, mergeTinted, l
 export const MAX_CLIMB = 3.2;
 
 export const WORLD = {
-  radius: 100, // 歩ける範囲（半径）。前は62だった（面積は約2.6倍）
+  radius: 450, // 歩ける範囲（半径）。前は100だった（面積は約20倍）
+  core: 100, // もとからある公園の中心部（半径）。ここの並びは、前の版から変えていない。その外側は、あとから足した「広がり」
   puddle: { x: 26, z: 16, r: 13, waterY: -0.45 },
   tree: { x: -40, z: -36, r: 15 },
   can: { x: 30, z: -38, r: 6, len: 19, angle: 0.5 },
@@ -15,10 +16,10 @@ export const WORLD = {
 
 /**
  * 別のステージ「南の箱」（南国の花だん）。博士の箱庭のひとつで、公園の箱とは土管でつながっている。
- * 同じ世界の、遠くはなれた場所（x=520あたり）に作ってあり、土管に入ると行き来できる。
+ * 同じ世界の、遠くはなれた場所（x=1200あたり）に作ってあり、土管に入ると行き来できる。
  * 赤っぽい土に、大きな葉の植物が生え、外国のアリ（ハキリアリ・グンタイアリ）がすんでいる。
  */
-export const BIOME = { x: 520, z: 0, r: 48, name: '南の箱（南国の花だん）' };
+export const BIOME = { x: 1200, z: 0, r: 48, name: '南の箱（南国の花だん）' };
 /** 外国のアリのすみか（ハキリアリの巣・グンタイアリのたまり場になっている倒れ木） */
 export const BIOME_LAIRS = {
   leafcutter: { x: BIOME.x - 9, z: BIOME.z + 8 },
@@ -28,7 +29,7 @@ export const BIOME_POT = { x: BIOME.x + 10, z: BIOME.z - 9, r: 7 };
 export const inBiome = (x, z, margin = 0) => Math.hypot(x - BIOME.x, z - BIOME.z) < BIOME.r + margin;
 
 /** x が南の箱の側なら、南の箱を中心とする円を、そうでなければ公園の円を返す（歩ける範囲） */
-export const stageAt = (x) => (x > 300 ? { id: 'tropic', cx: BIOME.x, cz: BIOME.z, R: BIOME.r + 8 } : { id: 'park', cx: 0, cz: 0, R: WORLD.radius });
+export const stageAt = (x) => (x > 800 ? { id: 'tropic', cx: BIOME.x, cz: BIOME.z, R: BIOME.r + 8 } : { id: 'park', cx: 0, cz: 0, R: WORLD.radius });
 
 /**
  * 土管の入口（ここに入ると、もう一方の箱へ行ける）。
@@ -54,6 +55,11 @@ export function heightAt(x, z) {
     Math.cos(z * 0.09) * 0.45 +
     Math.sin((x + z) * 0.045) * 0.6 +
     Math.sin(x * 0.21 + 1.3) * Math.cos(z * 0.19) * 0.16;
+  // 公園の外へ広げた部分には、なだらかな丘をつける（中心部と南の箱は、前のまま平ら）
+  const rr = Math.hypot(x, z);
+  if (rr > 105 && x < 700) {
+    h += smoothstep(105, 160, rr) * (Math.sin(x * 0.021 + 1) * Math.cos(z * 0.017) * 5 + Math.sin((x - z) * 0.013) * 4);
+  }
   const p = WORLD.puddle;
   const d = Math.hypot(x - p.x, z - p.z);
   if (d < 18) {
@@ -201,7 +207,7 @@ function makeTerrain() {
     c.lerp(dirt, smoothstep(0.46, 0.34, m) * 0.85);
     const dPuddle = Math.hypot(cx - p.x, cz - p.z);
     c.lerp(mud, smoothstep(15, 9, dPuddle));
-    c.lerp(far, smoothstep(WORLD.radius - 2, WORLD.radius + 10, Math.hypot(cx, cz)));
+    c.lerp(far, smoothstep(WORLD.radius - 4, WORLD.radius + 10, Math.hypot(cx, cz)));
     c.multiplyScalar(0.93 + noise2(cx * 1.7 + 40, cz * 1.7) * 0.14);
     for (let k = 0; k < 3; k++) colors.set([c.r, c.g, c.b], (i + k) * 3);
   }
@@ -210,6 +216,64 @@ function makeTerrain() {
   geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, lowPolyMaterial());
   mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * 公園の外側の地面（広げた部分）。内側の細かい地面（±180）の外を、あらい目で敷く。
+ * 遠くは細かく作る必要がないので、1マス6にして、重くならないようにしている。
+ */
+function makeOuterTerrain() {
+  const size = 1000;
+  const cell = 6;
+  const seg = size / cell;
+  const hole = 177; // 内側の細かい地面（±180）と重なる中心のマスは作らない
+  const half = size / 2;
+  const grassA = new THREE.Color(0x6aa646);
+  const grassB = new THREE.Color(0x8fc257);
+  const dirt = new THREE.Color(0xa98a5a);
+  const far = new THREE.Color(0x4f8a3c);
+  const c = new THREE.Color();
+  const verts = [];
+  const cols = [];
+  const H = (i, j) => {
+    const x = -half + i * cell;
+    const z = -half + j * cell;
+    return [x, heightAt(x, z) - 0.12, z];
+  };
+  for (let i = 0; i < seg; i++) {
+    for (let j = 0; j < seg; j++) {
+      const mx = -half + (i + 0.5) * cell;
+      const mz = -half + (j + 0.5) * cell;
+      if (Math.abs(mx) < hole && Math.abs(mz) < hole) continue;
+      if (Math.hypot(mx, mz) > WORLD.radius + 40) continue; // 遠い角は、下に敷いた平らな地面にまかせる
+      const a = H(i, j);
+      const b = H(i + 1, j);
+      const d2 = H(i + 1, j + 1);
+      const e = H(i, j + 1);
+      // 四角を、2つの三角に分ける。三角ごとに1色で塗る（ローポリの見た目）
+      for (const tri of [[a, e, b], [b, e, d2]]) {
+        const cx = (tri[0][0] + tri[1][0] + tri[2][0]) / 3;
+        const cz = (tri[0][2] + tri[1][2] + tri[2][2]) / 3;
+        const m = grassMask(cx, cz);
+        c.copy(grassA).lerp(grassB, noise2(cx * 0.3, cz * 0.3));
+        c.lerp(dirt, smoothstep(0.46, 0.34, m) * 0.85);
+        c.lerp(far, smoothstep(WORLD.radius - 4, WORLD.radius + 10, Math.hypot(cx, cz)));
+        c.multiplyScalar(0.93 + noise2(cx * 1.7 + 40, cz * 1.7) * 0.14);
+        for (const v of tri) {
+          verts.push(v[0], v[1], v[2]);
+          cols.push(c.r, c.g, c.b);
+        }
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts), 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(cols), 3));
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  const mesh = new THREE.Mesh(geo, lowPolyMaterial());
+  mesh.receiveShadow = false;
   return mesh;
 }
 
@@ -634,6 +698,41 @@ function makePollenTexture() {
 export function createWorld(scene) {
   const rng = mulberry32(20261112);
   const colliders = []; // 通り抜けできない円（x, z, 半径）
+  // 円がふえたので、場所ごとに引き出せるようにする（遠くの円は調べない）。円を足す・外すと、自動で作りなおす
+  const COL_CELL = 32;
+  const COL_MARGIN = 6; // 円のまわりに、これだけ余白をもたせて登録する（体の大きな虫や、置く物の余裕ぶん）
+  const NO_COLLIDERS = [];
+  let colGrid = new Map();
+  let colDirty = true;
+  const colKey = (i, j) => (i + 512) * 2048 + (j + 512);
+  const rebuildColGrid = () => {
+    colGrid = new Map();
+    for (const c of colliders) {
+      const m = c.r + COL_MARGIN;
+      const i0 = Math.floor((c.x - m) / COL_CELL);
+      const i1 = Math.floor((c.x + m) / COL_CELL);
+      const j0 = Math.floor((c.z - m) / COL_CELL);
+      const j1 = Math.floor((c.z + m) / COL_CELL);
+      for (let i = i0; i <= i1; i++) {
+        for (let j = j0; j <= j1; j++) {
+          const k = colKey(i, j);
+          let cell = colGrid.get(k);
+          if (!cell) colGrid.set(k, (cell = []));
+          cell.push(c);
+        }
+      }
+    }
+    colDirty = false;
+  };
+  /** (x,z) のまわりにある円だけを返す */
+  const near = (x, z) => {
+    if (colDirty) rebuildColGrid();
+    return colGrid.get(colKey(Math.floor(x / COL_CELL), Math.floor(z / COL_CELL))) || NO_COLLIDERS;
+  };
+  for (const fn of ['push', 'splice', 'pop', 'shift', 'unshift']) {
+    const orig = colliders[fn].bind(colliders);
+    colliders[fn] = (...a) => { colDirty = true; return orig(...a); };
+  }
   const p = WORLD.puddle;
 
   scene.fog = new THREE.Fog(HAZE, 40, 235);
@@ -655,6 +754,7 @@ export function createWorld(scene) {
   const sunDir = new THREE.Vector3(0.45, 0.78, 0.36).normalize();
 
   scene.add(makeTerrain());
+  scene.add(makeOuterTerrain());
   scene.add(makeBiomeTerrain());
   // 南の箱のまわりにも、赤茶色の平らな地面を敷いておく
   const farRed = new THREE.Mesh(new THREE.CircleGeometry(300, 24).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x4a2c1c }));
@@ -721,7 +821,7 @@ export function createWorld(scene) {
   /** (x,z) にある、乗れる物の上面の高さ（なければ -Infinity） */
   const surfaceTop = (x, z) => {
     let best = -Infinity;
-    for (const c of colliders) {
+    for (const c of near(x, z)) {
       if (c.top === undefined) continue;
       const d = Math.hypot(x - c.x, z - c.z);
       if (d < c.r) best = Math.max(best, surf(c, d));
@@ -739,7 +839,7 @@ export function createWorld(scene) {
    * (dirX,dirZ) は進もうとしている向き。足の高さ footY から、頂上まで届く物だけが対象。
    */
   const climbSpot = (pos, radius, dirX, dirZ, footY) => {
-    for (const c of colliders) {
+    for (const c of near(pos.x, pos.z)) {
       if (!c.climbable || c.top - footY > MAX_CLIMB) continue; // 高すぎる物は、よじ登れない
       const dx = c.x - pos.x;
       const dz = c.z - pos.z;
@@ -756,7 +856,7 @@ export function createWorld(scene) {
 
   /** 押している先に、高すぎて登れない物があるか（「高すぎて登れない」の案内に使う） */
   const tooHighAhead = (pos, radius, dirX, dirZ, footY) => {
-    for (const c of colliders) {
+    for (const c of near(pos.x, pos.z)) {
       if (!c.climbable || c.top - footY <= MAX_CLIMB) continue;
       const dx = c.x - pos.x;
       const dz = c.z - pos.z;
@@ -772,11 +872,11 @@ export function createWorld(scene) {
   const isFree = (x, z, margin = 0) => {
     const st = stageAt(x);
     if (Math.hypot(x - st.cx, z - st.cz) > st.R - 1) return false;
-    for (const c of colliders) if (Math.hypot(x - c.x, z - c.z) < c.r + margin) return false;
+    for (const c of near(x, z)) if (Math.hypot(x - c.x, z - c.z) < c.r + margin) return false;
     return true;
   };
   /** 条件に合う空き地をランダムに1つ探す */
-  const findSpot = (r, { margin = 1, minR = 0, maxR = WORLD.radius - 4, avoidPuddle = true, test = null } = {}) => {
+  const findSpot = (r, { margin = 1, minR = 0, maxR = WORLD.core - 4, avoidPuddle = true, test = null } = {}) => {
     for (let i = 0; i < 200; i++) {
       const a = r() * Math.PI * 2;
       const d = lerp(minR, maxR, Math.sqrt(r()));
@@ -798,15 +898,15 @@ export function createWorld(scene) {
   const greens = [0x5fa83f, 0x74b84a, 0x4f9a3c, 0x86c456, 0x68ad44].map((h) => new THREE.Color(h));
   for (let i = 0; i < GRASS_CLUMPS; i++) {
     const a = rng() * Math.PI * 2;
-    const d = Math.sqrt(rng()) * (WORLD.radius + 20);
+    const d = Math.sqrt(rng()) * (WORLD.core + 20);
     const cx = Math.cos(a) * d;
     const cz = Math.sin(a) * d;
-    const isOuter = d > WORLD.radius;
+    const isOuter = d > WORLD.core;
     if (!isOuter) {
       if (grassMask(cx, cz) < 0.42) continue;
       if (d < 5.5 || inPuddle(cx, cz, 1.5)) continue;
       let blocked = false;
-      for (const c of colliders) if (Math.hypot(cx - c.x, cz - c.z) < c.r + 0.6) { blocked = true; break; }
+      for (const c of near(cx, cz)) if (Math.hypot(cx - c.x, cz - c.z) < c.r + 0.6) { blocked = true; break; }
       if (blocked) continue;
     }
     const n = 5 + Math.floor(rng() * 5);
@@ -870,7 +970,8 @@ export function createWorld(scene) {
     }
   };
   buildGrass(inner, { shadow: true });
-  buildGrass(outer);
+  // （前は、ここに外周の壁になる背の高い草を置いていた。いまは外側にも歩けるので、いちばん外のふち（半径450）に置く）
+  void outer;
 
   // クローバー（小人には日傘くらいの大きさ）
   const cloverMat = patchFoliage(lowPolyMaterial({ side: THREE.DoubleSide }));
@@ -961,6 +1062,158 @@ export function createWorld(scene) {
   }));
   pollen.frustumCulled = false;
   scene.add(pollen);
+
+  // ---- 広がり：公園の外側（半径 core〜radius）----
+  // もとからある中心部の並び（乱数の順番・当たり判定）を変えないよう、別の乱数で、最後に足す。
+  {
+    const wr = mulberry32(6150);
+    const WILD_MIN = WORLD.core;
+    const WILD_MAX = WORLD.radius - 12;
+    const ringPoint = (r, minR, maxR) => {
+      const a = r() * Math.PI * 2;
+      const d = Math.sqrt(lerp(minR * minR, maxR * maxR, r()));
+      return { x: Math.cos(a) * d, z: Math.sin(a) * d, d };
+    };
+
+    // 大きな木（目印になる）。幹と、上にのびる葉のかたまり。まわりの木と離して、ばらばらに立てる
+    const bigTreeSpots = [];
+    const trunkGeo2 = tint(new THREE.CylinderGeometry(1, 1.25, 150, 12, 1, true), 0x5f4630, 0x7c5f42);
+    const canopyGeo2 = tint(new THREE.IcosahedronGeometry(1, 1), 0x2f6b3a, 0x5b9a4a);
+    const treeMat2 = lowPolyMaterial();
+    for (let i = 0, n = 0; i < 400 && n < 12; i++) {
+      const q = ringPoint(wr, 150, 400);
+      if (bigTreeSpots.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < 110)) continue;
+      const r = 8 + wr() * 5;
+      bigTreeSpots.push({ x: q.x, z: q.z, r });
+      n++;
+      const trunk = new THREE.Mesh(trunkGeo2, treeMat2);
+      trunk.scale.set(r, 1, r);
+      trunk.position.set(q.x, heightAt(q.x, q.z) + 70, q.z);
+      trunk.castShadow = true;
+      scene.add(trunk);
+      const canopy = new THREE.Mesh(canopyGeo2, treeMat2);
+      canopy.scale.set(r * 5.5, r * 3.2, r * 5.5);
+      canopy.position.set(q.x, heightAt(q.x, q.z) + 150, q.z);
+      canopy.rotation.y = wr() * 6;
+      scene.add(canopy);
+      colliders.push({ x: q.x, z: q.z, r: r * 1.1 });
+      for (let k = 0; k < 5; k++) { // 根もとの根っこ
+        const ra = wr() * Math.PI * 2;
+        colliders.push({ x: q.x + Math.cos(ra) * (r + 2), z: q.z + Math.sin(ra) * (r + 2), r: 2 });
+      }
+    }
+
+    // 石：くぼみのない大きな外側の地面に、たくさん（1つの描画でまとめて出す）
+    const WILD_ROCKS = 340;
+    const wRockMesh = new THREE.InstancedMesh(rockGeo, rockMat, WILD_ROCKS);
+    const tmp = new THREE.Mesh(rockGeo, rockMat);
+    let rockN = 0;
+    for (let i = 0; i < 2500 && rockN < WILD_ROCKS; i++) {
+      const q = ringPoint(wr, WILD_MIN + 4, WILD_MAX);
+      const sz = 1.1 + wr() * wr() * 4.2;
+      const sy = sz * (0.55 + wr() * 0.2);
+      const sx = sz * (0.85 + wr() * 0.25);
+      const ry = wr() * Math.PI * 2;
+      if (!isFree(q.x, q.z, sz * 0.9 + 1.5)) continue;
+      if (inPuddle(q.x, q.z, 6)) continue;
+      const base = heightAt(q.x, q.z);
+      tmp.position.set(q.x, base + sz * 0.22, q.z);
+      tmp.scale.set(sz, sy, sx);
+      tmp.rotation.set(0, ry, 0);
+      tmp.updateMatrixWorld(true);
+      wRockMesh.setMatrixAt(rockN, tmp.matrixWorld);
+      const topY = new THREE.Box3().setFromObject(tmp).max.y;
+      colliders.push({ x: q.x, z: q.z, r: sz * 0.9, base, top: Math.max(base + 0.4, topY - 0.12), pow: 2.5, climbable: true });
+      rockN++;
+    }
+    wRockMesh.count = rockN;
+    wRockMesh.instanceMatrix.needsUpdate = true;
+    wRockMesh.castShadow = true;
+    wRockMesh.receiveShadow = true;
+    wRockMesh.computeBoundingSphere();
+    scene.add(wRockMesh);
+
+    // 大きなキノコ（殴って素材を集められる）。ぽつぽつと、2〜3本ずつ
+    for (let g = 0; g < 14; g++) {
+      const q = ringPoint(wr, WILD_MIN + 10, WILD_MAX - 20);
+      for (let k = 0; k < 3; k++) {
+        const x = q.x + (wr() - 0.5) * 12;
+        const z = q.z + (wr() - 0.5) * 12;
+        if (!isFree(x, z, 1.2) || inPuddle(x, z, 3)) continue;
+        const capR = 1.3 + wr() * 1.5;
+        const m = new THREE.Mesh(makeBigMushroomGeometry(2.2 + wr() * 3.2, capR), mushMat);
+        m.position.set(x, heightAt(x, z) - 0.1, z);
+        m.rotation.set((wr() - 0.5) * 0.2, wr() * 6, (wr() - 0.5) * 0.2);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        scene.add(m);
+        const collider = { x, z, r: capR * 0.34 };
+        colliders.push(collider);
+        mushrooms.push({ x, z, mesh: m, collider, capR });
+      }
+    }
+
+    // クローバーとタンポポ
+    const wClover = 90 * 6;
+    const wCloverMesh = new THREE.InstancedMesh(makeCloverGeometry(), cloverMat, wClover);
+    let cc = { x: 0, z: 0 };
+    for (let i = 0; i < wClover; i++) {
+      if (i % 6 === 0) cc = findSpot(wr, { margin: 1.5, minR: WILD_MIN, maxR: WILD_MAX });
+      const a = wr() * Math.PI * 2;
+      const d = wr() * 2.6;
+      const x = cc.x + Math.cos(a) * d;
+      const z = cc.z + Math.sin(a) * d;
+      const sc2 = 1.3 + wr() * 1.5;
+      dummy.position.set(x, heightAt(x, z) - 0.03, z);
+      dummy.rotation.set((wr() - 0.5) * 0.25, wr() * Math.PI * 2, (wr() - 0.5) * 0.25);
+      dummy.scale.set(sc2, sc2, sc2);
+      dummy.updateMatrix();
+      wCloverMesh.setMatrixAt(i, dummy.matrix);
+    }
+    wCloverMesh.frustumCulled = false;
+    scene.add(wCloverMesh);
+    for (let i = 0; i < 60; i++) {
+      const sp = findSpot(wr, { margin: 2.5, minR: WILD_MIN, maxR: WILD_MAX });
+      const m = new THREE.Mesh(makeDandelionGeometry(8.5 + wr() * 5), flowerMat);
+      m.position.set(sp.x, heightAt(sp.x, sp.z) - 0.05, sp.z);
+      m.rotation.set((wr() - 0.5) * 0.14, wr() * 6, (wr() - 0.5) * 0.14);
+      m.castShadow = true;
+      scene.add(m);
+      colliders.push({ x: sp.x, z: sp.z, r: 0.25 });
+    }
+
+    // 草：外側にも広げる（中心部より、まばらに。遠くは描かない）
+    const wild = [];
+    const wall = [];
+    for (let i = 0; i < 38000; i++) {
+      const q = ringPoint(wr, WILD_MIN, WORLD.radius + 18);
+      const isWall = q.d > WORLD.radius - 6;
+      const n = 5 + Math.floor(wr() * 5);
+      const col = greens[Math.floor(wr() * greens.length)];
+      if (!isWall) {
+        if (grassMask(q.x, q.z) < 0.42 || inPuddle(q.x, q.z, 1.5)) continue;
+        let blocked = false;
+        for (const c of near(q.x, q.z)) if (Math.hypot(q.x - c.x, q.z - c.z) < c.r + 0.6) { blocked = true; break; }
+        if (blocked) continue;
+      }
+      for (let k = 0; k < n; k++) {
+        const ba = wr() * Math.PI * 2;
+        const bd = wr() * (isWall ? 1.6 : 0.95);
+        const blade = {
+          x: q.x + Math.cos(ba) * bd,
+          z: q.z + Math.sin(ba) * bd,
+          rot: wr() * Math.PI * 2,
+          w: 0.34 + wr() * 0.36,
+          h: isWall ? 8 + wr() * 6 : 2.8 + wr() * 5,
+          col,
+          tone: 0.85 + wr() * 0.3,
+        };
+        (isWall ? wall : wild).push(blade);
+      }
+    }
+    buildGrass(wild);
+    buildGrass(wall);
+  }
 
   const focusSnap = new THREE.Vector3();
 
@@ -1161,7 +1414,7 @@ export function createWorld(scene) {
     doors: DOORS,
     /** 円の当たり判定：めり込んでいたら外へ押し出す */
     resolve(pos, radius, minR = 0, footY = pos.y) {
-      for (const c of colliders) {
+      for (const c of near(pos.x, pos.z)) {
         if (c.r < minR) continue; // 高く飛んでいるときは、小さな障害物の上を通りこせる
         const dx = pos.x - c.x;
         const dz = pos.z - c.z;
@@ -1202,7 +1455,7 @@ export function createWorld(scene) {
         for (const c of grassChunks) {
           const d = Math.hypot(c.cx - focus.x, c.cz - focus.z);
           const k = d < 42 ? 1 : d < 80 ? 0.6 : 0.35;
-          c.mesh.count = Math.max(1, Math.round(c.full * k));
+          c.mesh.count = d > 270 ? 0 : Math.max(1, Math.round(c.full * k)); // 霧でかすむほど遠い草は描かない
         }
       }
       // 影は小人のまわりだけ計算する

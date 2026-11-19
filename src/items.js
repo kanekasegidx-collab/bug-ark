@@ -162,6 +162,19 @@ export class Pickups {
     scatter('pebble', 6, { test: nearPuddle(24) });
     scatter('pebble', 6);
     scatter('leaf', 12);
+    // 広げた外側の公園にも、素材を置く（拾うと、一定時間でまた出てくる）。並びを変えないよう、あとから別の乱数で足す
+    const wr = mulberry32(2718);
+    const wild = (id, count) => {
+      for (let i = 0; i < count; i++) {
+        const s = world.findSpot(wr, { margin: 0.8, minR: WORLD.core + 4, maxR: WORLD.radius - 14 });
+        this.spawn(id, s.x, s.z, wr);
+      }
+    };
+    wild('berry', 50);
+    wild('twig', 34);
+    wild('leaf', 34);
+    wild('pebble', 26);
+    wild('mushroom', 16);
   }
 
   /** 投げて外れた石など、その場に1回だけ落ちている素材を置く（拾ったら、もう出てこない） */

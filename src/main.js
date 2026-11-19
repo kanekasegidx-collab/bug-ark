@@ -289,7 +289,7 @@ function boot() {
 
   // ---- 進行のヒント ----
   function guideText(nearWild) {
-    if (builder.active) return '建てたい場所を向いて、Qキーか左クリックで置く（Bキーで終わる）';
+    if (builder.active) return '1個目は好きな場所に、2個目からは光るつなぎ目に向かって、Qキーか左クリックで置く（Bキーで終わる）';
     const tamedAny = bugs.list.some((b) => b.tamed);
     if (!tamedAny) {
       const berries = inventory.count('berry');

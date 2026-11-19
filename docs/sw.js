@@ -1,5 +1,5 @@
 // 虫ARK：オフラインでも遊べるようにする仕組み（build.mjs が作る）
-const CACHE = 'bugark-f88701d9fa';
+const CACHE = 'bugark-2af9dfc7e5';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

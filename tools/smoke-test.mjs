@@ -716,6 +716,7 @@ try {
   await advance(3);
   await tap('KeyB');
   check(await game(() => window.__bugArk.builder.active && !window.__bugArk.hud.el.build.hidden), 'Bキーで建築の一覧が出る');
+  check(await game(() => { const b = window.__bugArk.builder; return b.placed.length === 0 && b.link === null && !b.guides.visible && b.ok; }), '建築のガイド：1個目は、つなぎ目なしで、好きな場所に置ける');
   const col0 = await game(() => window.__bugArk.world.colliders.length);
   const tw0 = await game(() => window.__bugArk.inventory.count('twig'));
   await tap('KeyQ');
@@ -732,6 +733,33 @@ try {
   await advance(3);
   await tap('KeyQ');
   check(await game(() => window.__bugArk.builder.placed.map((p) => p.id).join(',') === 'fence,roof,flag'), '屋根と旗も置ける');
+  check(await game(() => {
+    // 2個目以降は、置いた物のつなぎ目の位置（半分の長さの足し算）にぴったりつながっている
+    const g = window.__bugArk;
+    const P = g.builder.placed;
+    const hs = { fence: [1.7, 0.4], roof: [1.7, 1.5], flag: [0.9, 0.9] };
+    return P.slice(1).every((it, i) => {
+      const from = P.slice(0, i + 1).some((o) => {
+        const d = Math.hypot(it.x - o.x, it.z - o.z);
+        const a = hs[o.id];
+        const b = hs[it.id];
+        return [0, 1].some((ia) => [0, 1].some((ib) => Math.abs(d - (a[ia] + b[ib])) < 0.02));
+      });
+      return from;
+    });
+  }), '建築のガイド：2個目からは、置いた物のつなぎ目にぴったり連結される');
+  await game(() => { window.__bugArk.builder.select(0); });
+  await advance(3);
+  check(await game(() => { const b = window.__bugArk.builder; return b.guides.visible && b.guides.count > 0 && b.link !== null; }), '建築のガイド：あいているつなぎ目に光る印が出て、見本が吸いつく');
+  check(await game(() => { const g = window.__bugArk; const b = g.builder; const before = b.turn; b.rotate(1); const t1 = b.turn; b.rotate(-1); return t1 === (before + 1) % 4 && b.turn === before; }), '建築のガイド：Z・Xで、連結する向きを90度ずつ変えられる');
+  check(await game(() => {
+    // ふさがっているつなぎ目には、もう連結しない（同じ場所に重ねて置けない）
+    const g = window.__bugArk;
+    const b = g.builder;
+    const it = b.placed[0];
+    const taken = [0, 1, 2, 3].filter((side) => b.socketTaken(it, side));
+    return taken.length >= 1 && taken.length < 4;
+  }), '建築のガイド：連結ずみのつなぎ目は、ふさがっていると分かる');
   await game(() => { window.__bugArk.rig.yaw -= 1.6; window.__bugArk.rig.dist = window.__bugArk.rig.distTarget = 11; });
   await advance(10);
   await shot('20-build');
@@ -2024,7 +2052,7 @@ try {
   {
     const bi9 = await game(() => {
       const g = window.__bugArk;
-      const B = { x: 520, z: 0, r: 48 };
+      const B = { x: 1200, z: 0, r: 48 };
       const inB = (b) => Math.hypot(b.home.x - B.x, b.home.z - B.z) < B.r + 2;
       const first = g.bugs.list.findIndex((b) => b.def.biome);
       const lc = g.bugs.list.filter((b) => b.typeId === 'leafcutter');
@@ -2044,7 +2072,7 @@ try {
     await game(() => { const g = window.__bugArk; if (g.player.mount) g.player.dismount(); g.state.biomeSeen = false; const d = g.world.doors.park; g.player.pos.set(d.trigger.x, g.world.heightAt(d.trigger.x, d.trigger.z), d.trigger.z); g.stages.cool = 0; });
     await advance(70);
     check(await game(() => window.__bugArk.state.biomeSeen && window.__bugArk.stages.current === 'tropic' && document.getElementById('toasts').textContent.includes('南国の花だん')), '土管に入ると南の箱に着き、着いたことを知らせる');
-    await game(() => { const g = window.__bugArk; g.player.pos.set(520, g.world.heightAt(520, 0), 0); g.rig.focus.copy(g.player.pos); g.rig.yaw = 0.6; g.rig.pitch = 0.55; g.rig.distTarget = 20; });
+    await game(() => { const g = window.__bugArk; g.player.pos.set(1200, g.world.heightAt(1200, 0), 0); g.rig.focus.copy(g.player.pos); g.rig.yaw = 0.6; g.rig.pitch = 0.55; g.rig.distTarget = 20; });
     await advance(6);
     await shot('50-biome');
 
@@ -2144,16 +2172,16 @@ try {
       return { cur: g.stages.current, atDoor: Math.hypot(p.x - g.world.doors.tropic.arrive.x, p.z - g.world.doors.tropic.arrive.z) < 4, fade: Number(document.getElementById('fade').style.opacity), a0x: a0.pos.x, near0: Math.hypot(a0.pos.x - p.x, a0.pos.z - p.z), a1x: a1.pos.x };
     }, ally);
     check(arrived.cur === 'tropic' && arrived.atDoor && arrived.fade === 0, '暗くなったあと、南の箱の土管の前に出て、画面が明るくもどる');
-    check(arrived.a0x > 300 && arrived.near0 < 12, `ついてきている仲間もいっしょに移る（そばにいる：${arrived.near0.toFixed(1)}）`);
+    check(arrived.a0x > 800 && arrived.near0 < 12, `ついてきている仲間もいっしょに移る（そばにいる：${arrived.near0.toFixed(1)}）`);
     check(arrived.a1x < 0, '「待機」の仲間は、公園の箱に残る');
     await advance(40);
     check(await game(() => window.__bugArk.stages.current === 'tropic'), '出てきた直後に、すぐ戻ってしまわない');
     // 南の箱の外へは出られない
     const wall = await game(() => {
       const g = window.__bugArk;
-      g.player.pos.set(520 + 90, g.world.heightAt(610, 0), 0);
+      g.player.pos.set(1200 + 90, g.world.heightAt(1290, 0), 0);
       g.world.resolve(g.player.pos, 0.3);
-      return { r: Math.hypot(g.player.pos.x - 520, g.player.pos.z), free: g.world.isFree(600, 0, 0.3), freeIn: g.world.isFree(520, 30, 0.3) };
+      return { r: Math.hypot(g.player.pos.x - 1200, g.player.pos.z), free: g.world.isFree(1280, 0, 0.3), freeIn: g.world.isFree(1200, 30, 0.3) };
     });
     check(wall.r <= 56.01 && !wall.free, `南の箱の外には出られない（中心からの距離 ${wall.r.toFixed(1)}）`);
     // もどる

@@ -8,6 +8,9 @@ import { WORLD } from '../world.js';
 
 // 外側の広場にいる虫（種類, 数）
 const FRONTIER = [['pillbug', 3], ['grasshopper', 3], ['butterfly', 2], ['beetle', 2], ['snail', 2], ['ant', 3], ['spider', 1], ['mantis', 1], ['hornet', 1]];
+// 外側の広い公園にいる虫（種類, 数）。広さのわりに数をおさえて、遠くの虫は、近づくまで動かさない
+const WILDS = [['pillbug', 10], ['grasshopper', 10], ['butterfly', 7], ['beetle', 7], ['snail', 7], ['ant', 10], ['spider', 5], ['mantis', 5], ['hornet', 5], ['firefly', 6]];
+const FAR_SLEEP = 330; // 小人から、東西＋南北の距離がこれより遠い野生の虫は、動かさない
 const FRONTIER_AVOID = Object.values(LAIRS);
 
 export class Bugs {
@@ -25,7 +28,7 @@ export class Bugs {
     const farRng = mulberry32(777);
     for (const [typeId, n] of FRONTIER) {
       for (let i = 0; i < n; i++) {
-        const spot = world.findSpot(farRng, { margin: 2.5, minR: 60, maxR: WORLD.radius - 6, test: (x, z) => !FRONTIER_AVOID.some((l) => Math.hypot(x - l.x, z - l.z) < 14) });
+        const spot = world.findSpot(farRng, { margin: 2.5, minR: 60, maxR: WORLD.core - 6, test: (x, z) => !FRONTIER_AVOID.some((l) => Math.hypot(x - l.x, z - l.z) < 14) });
         this.list.push(new Bug(scene, world, typeId, spot.x, spot.z, farRng));
       }
     }
@@ -38,6 +41,14 @@ export class Bugs {
       for (let i = 0; i < def.count; i++) {
         const spot = def.spawn(world, biomeRng, i);
         this.list.push(new Bug(scene, world, typeId, spot.x, spot.z, biomeRng));
+      }
+    }
+    // 広げた外側の公園（半径100〜440）にも、虫を置く。記録は一覧の並び順で保存しているので、いちばん最後に足す
+    const wildRng = mulberry32(31415);
+    for (const [typeId, n] of WILDS) {
+      for (let i = 0; i < n; i++) {
+        const spot = world.findSpot(wildRng, { margin: 2.5, minR: WORLD.core + 10, maxR: WORLD.radius - 20 });
+        this.list.push(new Bug(scene, world, typeId, spot.x, spot.z, wildRng));
       }
     }
     // アリの巣（土の山）。ここからアリが出てくる
@@ -93,7 +104,13 @@ export class Bugs {
   }
 
   update(dt, ctx) {
-    for (const b of this.list) b.update(dt, ctx);
+    const pp = ctx.player.pos;
+    for (const b of this.list) {
+      // 遠く（霧の向こう）にいる野生の虫は、近づくまで止めておく（広いマップを重くしないため）
+      if (!b.tamed && !b.mounted && Math.abs(b.pos.x - pp.x) + Math.abs(b.pos.z - pp.z) > FAR_SLEEP) { b.farAsleep = true; continue; }
+      b.farAsleep = false;
+      b.update(dt, ctx);
+    }
     // 虫どうしが重ならないよう、近すぎたら少し離す（乗っている虫は動かさない）
     for (let i = 0; i < this.list.length; i++) {
       for (let j = i + 1; j < this.list.length; j++) {
@@ -101,6 +118,7 @@ export class Bugs {
         const b = this.list[j];
         if (a.dead || b.dead) continue;
         const dx = b.pos.x - a.pos.x;
+        if (dx > 16 || dx < -16) continue; // 遠いものどうしは調べない
         const dz = b.pos.z - a.pos.z;
         const min = a.def.radius + b.def.radius;
         const d = Math.hypot(dx, dz);
