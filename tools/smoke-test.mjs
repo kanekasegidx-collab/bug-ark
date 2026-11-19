@@ -2148,6 +2148,51 @@ try {
   // （物語は、シナリオが決まるまで、ゲームから外してある）
   await shield(false);
 
+  // ---- 第11段階：マップを広げた（面積が約20倍。半径450）----
+  {
+    const wide = await game(() => {
+      const g = window.__bugArk;
+      const cols = g.world.colliders;
+      const farRocks = cols.filter((c) => c.climbable && Math.hypot(c.x, c.z) > 110 && Math.hypot(c.x, c.z) < 450);
+      // 外側の石に近づけたとき、めり込まずに外へ押し出される（近くだけ調べる仕組みでも、当たり判定が働く）
+      const rock = farRocks.find((c) => c.top - c.base > 1.5);
+      const pos = { x: rock.x + rock.r * 0.2, y: g.world.heightAt(rock.x, rock.z), z: rock.z };
+      g.world.resolve(pos, 0.5, 0, pos.y);
+      const pushed = Math.hypot(pos.x - rock.x, pos.z - rock.z);
+      const far = g.bugs.list.filter((b) => !b.tamed && Math.hypot(b.home.x, b.home.z) > 110 && Math.hypot(b.home.x, b.home.z) < 450);
+      const last = g.bugs.list.slice(-far.length);
+      return {
+        edgeIn: g.world.isFree(430, 0, 0.3), edgeOut: g.world.isFree(455, 0, 0.3),
+        rocks: farRocks.length, tallest: Math.max(...farRocks.map((c) => c.top - c.base)), pushed, need: rock.r + 0.5,
+        far: far.length, tail: last.every((b) => Math.hypot(b.home.x, b.home.z) > 110),
+        grass: g.world.grassChunks.length, mush: g.world.mushrooms.length,
+        berries: g.pickups.list.filter((it) => Math.hypot(it.x, it.z) > 110).length,
+      };
+    });
+    check(wide.edgeIn && !wide.edgeOut, '公園の歩ける範囲が、半径450まで広がっている（430は歩ける・455は歩けない）');
+    check(wide.rocks >= 200 && wide.tallest <= 3.3, `外側にも石がたくさんある（${wide.rocks}個）。どれも登れる高さ以内（最高 ${wide.tallest.toFixed(2)}）`);
+    check(wide.pushed >= wide.need - 0.05, `外側の石にも、当たり判定が働く（押し出された距離 ${wide.pushed.toFixed(2)}）`);
+    check(wide.far >= 60 && wide.tail, `外側の公園にも、野生の虫がいる（${wide.far}匹）。一覧のいちばん最後に足してある`);
+    check(wide.berries >= 100 && wide.mush > 20, `外側にも、素材（${wide.berries}個）と、殴れる大きなキノコがある`);
+    // 遠くにいる野生の虫は、近づくまで止めてある（広くても重くならないように）
+    await game(() => { const g = window.__bugArk; g.player.pos.set(0, g.world.heightAt(0, 0), 0); });
+    await advance(3);
+    const sleeping = await game(() => {
+      const g = window.__bugArk;
+      const farBug = g.bugs.list.find((b) => !b.tamed && Math.abs(b.pos.x) + Math.abs(b.pos.z) > 360 && Math.hypot(b.home.x, b.home.z) < 450);
+      const nearBug = g.bugs.list.find((b) => !b.tamed && !b.dead && Math.abs(b.pos.x) + Math.abs(b.pos.z) < 100);
+      return { far: farBug ? farBug.farAsleep === true : null, near: nearBug ? nearBug.farAsleep === false : null };
+    });
+    check(sleeping.far === true && sleeping.near === true, '遠く（霧の向こう）の野生の虫は止まっていて、近くの虫は動いている');
+    // 遠くまで歩いて行って、そこに立てる
+    await game(() => { const g = window.__bugArk; g.player.pos.set(400, g.world.heightAt(400, 100), 100); g.rig.focus.copy(g.player.pos); });
+    await advance(20);
+    const out = await game(() => { const g = window.__bugArk; g.world.resolve(g.player.pos, 0.4); return { y: g.player.pos.y, h: g.world.heightAt(g.player.pos.x, g.player.pos.z), calls: (g.renderer.render(g.scene, g.camera), g.renderer.info.render.calls) }; });
+    check(Math.abs(out.y - out.h) < 1.5 && out.calls < 900, `外側の遠くに立っても、地面に立てて、描く物の数がふえすぎない（描画 ${out.calls}）`);
+    await game(() => { const g = window.__bugArk; g.player.pos.set(0, g.world.heightAt(0, 0), 0); g.rig.focus.copy(g.player.pos); });
+    await advance(5);
+  }
+
   // ---- 第10段階：別ステージ（土管）と、野生の虫の固有の動き ----
   {
     await shield(true);
