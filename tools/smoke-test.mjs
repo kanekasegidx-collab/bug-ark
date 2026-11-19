@@ -2062,6 +2062,7 @@ try {
     await game((i) => { const g = window.__bugArk; const b = g.bugs.list[i]; g.inventory.add('mushroom', 4); g.player.pos.set(b.pos.x + 1.6, g.world.heightAt(b.pos.x + 1.6, b.pos.z), b.pos.z); }, li);
     await advance(3);
     for (let k = 0; k < 12 && !(await bugInfo(li)).tamed; k++) {
+      await clearAround(li, 14); // グンタイアリなどが近づいて、けんかにならないように
       // 巣の近くで葉を下ろしているところにして、あげている間は立ち止まらせる
       await game((i) => { const g = window.__bugArk; const b = g.bugs.list[i]; if (g.inventory.count('mushroom') < 2) g.inventory.add('mushroom', 2); b.timer = Math.max(b.timer, 4); b.carrying = false; b.pos.y = g.world.heightAt(b.pos.x, b.pos.z); g.player.hp = 100; g.player.pos.set(b.pos.x + 1.6, g.world.heightAt(b.pos.x + 1.6, b.pos.z), b.pos.z);
         // ついてきている仲間が、ハキリアリより近くにいると、そちらが相手になってしまうので、少しはなす
