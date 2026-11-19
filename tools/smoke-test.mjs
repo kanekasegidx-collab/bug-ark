@@ -766,8 +766,9 @@ try {
   await game(() => {
     const g = window.__bugArk;
     const f = g.builder.placed[0];
-    g.player.pos.x = f.x + 1.2;
-    g.player.pos.z = f.z + 1.2;
+    // つなげて置いたので、ほかの部品もすぐそばにある。いちばん近いのが柵になるよう、柵の上に立つ
+    g.player.pos.x = f.x;
+    g.player.pos.z = f.z;
   });
   await advance(3);
   await tap('KeyV');
@@ -814,6 +815,8 @@ try {
   // 罠方式：バッタ
   await shield(true); // 待っている間に、通りがかりの敵におそわれて、確認がくずれないようにする
   const gi = await idx('grasshopper');
+  // ほかのバッタが、先に罠にかかってしまわないよう、遠くへどかしておく
+  await game((gi) => { const g = window.__bugArk; g.bugs.list.forEach((b, i) => { if (i !== gi && b.typeId === 'grasshopper' && !b.tamed) { b.pos.x += 70; b.home.x += 70; b.state = 'idle'; } }); }, gi);
   await game(() => {
     const inv = window.__bugArk.inventory;
     inv.add('leaf', 6);
