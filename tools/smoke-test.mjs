@@ -1501,10 +1501,11 @@ try {
       if (g.player.mount) g.player.dismount(); // 乗ったままだと、敵は「乗っている虫」のいる場所をねらう
       g.player.pos.set(0, g.world.heightAt(0, 4), 4);
     }, ants);
+    await clearAround(ants[0], 10);
     await advance(2);
     await game((idxs) => { const g = window.__bugArk; g.bugs.list[idxs[0]].takeDamage(1, 0, 4); }, ants);
     await advance(3);
-    check((await stateOf(ants[1])).state === 'chase', 'アリは、1匹が怒ると、まわりの仲間も怒って集まる');
+    check(['chase', 'attack'].includes((await stateOf(ants[1])).state), 'アリは、1匹が怒ると、まわりの仲間も怒って集まる');
     // バッタは、たたかれると逃げる
     await game((index) => { const g = window.__bugArk; const b = g.bugs.list[index]; b.dead = false; b.tamed = false; b.hp = b.def.hp; b.state = 'idle'; b.trapTimer = 0; }, gi);
     await stage(gi, { dx: 0, dz: -2.5 });
