@@ -724,12 +724,23 @@ try {
     const g = window.__bugArk;
     return g.builder.placed.length === 1 && g.world.colliders.length === col0 + 3 && g.inventory.count('twig') === tw0 - 2;
   }, { col0, tw0 }), '柵を置ける（材料がへり、通り抜けできなくなる）');
+  // つなぎ目の近くを狙う（狙う場所は、小人の3.4歩先）。近いと吸いついて連結する
+  const aimSocket = (pieceIndex, side) => game(({ pieceIndex, side }) => {
+    const g = window.__bugArk;
+    const it = g.builder.placed[pieceIndex];
+    g.builder.turn = 0;
+    g.builder.update(g.ctx, g.rig.yaw);
+    const c = g.builder.linkSpot(it, side);
+    const px = c.x + Math.sin(g.rig.yaw) * 3.4;
+    const pz = c.z + Math.cos(g.rig.yaw) * 3.4;
+    g.player.pos.set(px, g.world.heightAt(px, pz), pz);
+  }, { pieceIndex, side });
   await tap('Digit2');
-  await game(() => { window.__bugArk.rig.yaw += 1.6; });
+  await aimSocket(0, 0);
   await advance(3);
   await tap('KeyQ');
   await tap('Digit4');
-  await game(() => { window.__bugArk.rig.yaw += 1.6; });
+  await aimSocket(1, 2);
   await advance(3);
   await tap('KeyQ');
   check(await game(() => window.__bugArk.builder.placed.map((p) => p.id).join(',') === 'fence,roof,flag'), '屋根と旗も置ける');
@@ -755,10 +766,14 @@ try {
     // つなぎ目から遠くはなれた所では、吸いつかずに、自由に置ける（つなぎ目からしか置けない、にはならない）
     const g = window.__bugArk;
     const p0 = { x: g.player.pos.x, z: g.player.pos.z };
-    g.player.pos.x -= 40;
-    g.player.pos.z -= 40;
-    g.builder.update(g.ctx, g.rig.yaw);
-    const free = g.builder.link === null && g.builder.reason !== 'ここには置けない'; // 材料不足でなければ、置ける場所と判定される
+    let free = false;
+    // 木や石の上に当たることもあるので、いくつかの場所のうち1つでも、吸いつかずに置ければよい
+    for (const [dx, dz] of [[-40, -40], [45, 0], [0, 48], [-52, 10], [30, -46]]) {
+      g.player.pos.x = p0.x + dx;
+      g.player.pos.z = p0.z + dz;
+      g.builder.update(g.ctx, g.rig.yaw);
+      if (g.builder.link === null && g.builder.ok) { free = true; break; }
+    }
     g.player.pos.x = p0.x;
     g.player.pos.z = p0.z;
     return free;
@@ -2202,10 +2217,10 @@ try {
       const c = Math.cos(0.12);
       const sn = Math.sin(0.12);
       const leg = { x: 15 + 70 * c + 22 * sn, z: -135 - 70 * sn + 22 * c };
-      const pos = { x: leg.x, y: g.world.heightAt(leg.x, leg.z), z: leg.z };
+      const pos = { x: leg.x + 1, y: g.world.heightAt(leg.x, leg.z), z: leg.z };
       g.world.resolve(pos, 0.5, 0, pos.y);
       const legPush = Math.hypot(pos.x - leg.x, pos.z - leg.z);
-      const tp = { x: 110, y: g.world.heightAt(110, 70), z: 70 };
+      const tp = { x: 111, y: g.world.heightAt(110, 70), z: 70 };
       g.world.resolve(tp, 0.5, 0, tp.y);
       const trunkPush = Math.hypot(tp.x - 110, tp.z - 70);
       // 遠い素材は描かない

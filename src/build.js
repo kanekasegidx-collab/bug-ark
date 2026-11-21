@@ -225,7 +225,12 @@ export class Builder {
     const sk = this.socketOf(it, side);
     for (const o of this.placed) {
       if (o === it) continue;
-      if (Math.hypot(o.x - sk.x, o.z - sk.z) < 1.3) return true;
+      // 相手の中心は、つなぎ目から「相手の半分の長さ」だけ外側にある（屋根のように大きい物も、ふさぐ）
+      const ox = o.x - sk.x;
+      const oz = o.z - sk.z;
+      const along = ox * sk.dx + oz * sk.dz;
+      const side2 = Math.abs(ox * sk.dz - oz * sk.dx);
+      if (along > -0.4 && along < Math.max(...o.def.link) + 0.4 && side2 < 1.3) return true;
     }
     return false;
   }
