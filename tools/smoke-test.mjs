@@ -1507,6 +1507,10 @@ try {
     await advance(2);
     await game((idxs) => { const g = window.__bugArk; g.bugs.list[idxs[0]].takeDamage(1, 0, 4); }, ants);
     await advance(3);
+    if (!['chase', 'attack'].includes((await stateOf(ants[1])).state)) console.log('  （参考）', JSON.stringify(await game((idxs) => {
+      const g = window.__bugArk;
+      return { env: [g.env.raining, g.env.isNight], ants: idxs.map((i) => { const b = g.bugs.list[i]; return { st: b.state, alarm: b.alarm, dead: b.dead, tamed: b.tamed, asleep: b.isAsleep, hid: b.dayHidden, pend: b.pendingTame, far: b.farAsleep, hp: b.hp, pos: [b.pos.x, b.pos.z].map((v) => +v.toFixed(1)) }; }), mount: !!g.player.mount, pl: [g.player.pos.x, g.player.pos.z] };
+    }, ants)));
     check(['chase', 'attack'].includes((await stateOf(ants[1])).state), 'アリは、1匹が怒ると、まわりの仲間も怒って集まる');
     // バッタは、たたかれると逃げる
     await game((index) => { const g = window.__bugArk; const b = g.bugs.list[index]; b.dead = false; b.tamed = false; b.hp = b.def.hp; b.state = 'idle'; b.trapTimer = 0; }, gi);
