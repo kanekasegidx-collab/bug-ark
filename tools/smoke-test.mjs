@@ -1508,7 +1508,7 @@ try {
     await advance(3);
     if (!['chase', 'attack'].includes((await stateOf(ants[1])).state)) console.log('  （参考）', JSON.stringify(await game((idxs) => {
       const g = window.__bugArk;
-      return { env: [g.env.raining, g.env.isNight], ants: idxs.map((i) => { const b = g.bugs.list[i]; return { st: b.state, alarm: b.alarm, dead: b.dead, tamed: b.tamed, asleep: b.isAsleep, hid: b.dayHidden, pend: b.pendingTame, far: b.farAsleep, hp: b.hp, pos: [b.pos.x, b.pos.z].map((v) => +v.toFixed(1)) }; }), mount: !!g.player.mount, pl: [g.player.pos.x, g.player.pos.z] };
+      return { env: [g.env.raining, g.env.isNight], ants: idxs.map((i) => { const b = g.bugs.list[i]; return { st: b.state, alarm: b.alarm, dead: b.dead, tamed: b.tamed, asleep: b.isAsleep, hid: b.dayHidden, pend: b.pendingTame, far: b.farAsleep, hp: b.hp, pos: [b.pos.x, b.pos.z].map((v) => +v.toFixed(1)) }; }), mount: !!g.player.mount, pl: [g.player.pos.x, g.player.pos.y, g.player.pos.z], pdead: g.player.dead, php: g.player.hp, ay: idxs.map((i) => g.bugs.list[i].pos.y), ev: idxs.map((i) => g.bugs.list[i].events.slice()), order: idxs.map((i) => g.bugs.list[i].order), foe: idxs.map((i) => g.bugs.list[i].foe && g.bugs.list[i].foe.typeId) };
     }, ants)));
     check(['chase', 'attack'].includes((await stateOf(ants[1])).state), 'アリは、1匹が怒ると、まわりの仲間も怒って集まる');
     // バッタは、たたかれると逃げる
