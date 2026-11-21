@@ -1503,7 +1503,6 @@ try {
       g.env.weatherTimer = Math.max(g.env.weatherTimer, 60);
       g.player.pos.set(0, g.world.heightAt(0, 4), 4);
     }, ants);
-    await clearAround(ants[0], 10);
     await advance(2);
     await game((idxs) => { const g = window.__bugArk; g.bugs.list[idxs[0]].takeDamage(1, 0, 4); }, ants);
     await advance(3);
