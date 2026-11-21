@@ -1499,6 +1499,8 @@ try {
       const g = window.__bugArk;
       idxs.forEach((index, k) => { const b = g.bugs.list[index]; b.dead = false; b.tamed = false; b.sleepTimer = 0; b.stun = 0; b.hp = b.def.hp; b.state = 'idle'; b.pos.x = 0 + k * 3; b.pos.z = -16; b.home.x = b.pos.x; b.home.z = b.pos.z; });
       if (g.player.mount) g.player.dismount(); // 乗ったままだと、敵は「乗っている虫」のいる場所をねらう
+      g.env.setRain(false); // 雨の間、アリは巣にこもるので、晴れにしておく
+      g.env.weatherTimer = Math.max(g.env.weatherTimer, 60);
       g.player.pos.set(0, g.world.heightAt(0, 4), 4);
     }, ants);
     await clearAround(ants[0], 10);
