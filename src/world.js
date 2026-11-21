@@ -441,6 +441,10 @@ function makeTree(rng) {
   return { mesh, colliders };
 }
 
+// 公園のベンチ（巨大に見える）の場所と、4本の脚の位置（ベンチの中心から見た x, z）
+const BENCH = { x: 15, z: -135, yaw: 0.12 };
+const BENCH_LEGS = [[-70, -8], [70, -8], [-70, 22], [70, 22]];
+
 function makeCanopyAndFarTrees(rng) {
   const group = new THREE.Group();
   const t = WORLD.tree;
@@ -467,7 +471,7 @@ function makeCanopyAndFarTrees(rng) {
   }
   // 公園のベンチ（巨大に見える）
   const benchParts = [];
-  for (const [bx, bz] of [[-70, -8], [70, -8], [-70, 22], [70, 22]]) {
+  for (const [bx, bz] of BENCH_LEGS) {
     const leg = new THREE.BoxGeometry(7, 70, 7);
     leg.translate(bx, 35, bz);
     benchParts.push(tint(leg, 0x3c4044));
@@ -478,8 +482,8 @@ function makeCanopyAndFarTrees(rng) {
     benchParts.push(tint(slat, 0x9a6b3f));
   }
   const bench = new THREE.Mesh(mergeTinted(benchParts), mat);
-  bench.position.set(15, -2, -135);
-  bench.rotation.y = 0.12;
+  bench.position.set(BENCH.x, -2, BENCH.z);
+  bench.rotation.y = BENCH.yaw;
   group.add(bench);
   return group;
 }
@@ -770,6 +774,13 @@ export function createWorld(scene) {
   scene.add(tree.mesh);
   colliders.push(...tree.colliders);
   scene.add(makeCanopyAndFarTrees(rng));
+  // 遠くの木の幹と公園のベンチの脚にも、当たり判定をつける（広げたので、歩いて近づけるようになった）
+  for (const [x, z] of [[110, 70], [-80, 120]]) colliders.push({ x, z, r: 14 });
+  for (const [lx, lz] of BENCH_LEGS) {
+    const c = Math.cos(BENCH.yaw);
+    const sn = Math.sin(BENCH.yaw);
+    colliders.push({ x: BENCH.x + lx * c + lz * sn, z: BENCH.z - lx * sn + lz * c, r: 4.8 });
+  }
 
   const can = makeCan();
   scene.add(can.mesh);
@@ -934,6 +945,8 @@ export function createWorld(scene) {
   // 草は、地面を四角いブロックに区切って、ブロックごとの塊にする。
   // 画面に入っていないブロックは描かれず、遠いブロックは草の本数をへらす（風でゆれる見た目はそのまま）。
   let lodTick = 0;
+  let drawScale = 1; // 描く距離の倍率（重い端末では小さくする。1が標準）
+  const decor = []; // 遠くで描かなくてよい、ちらばった飾り（タンポポなど）{ mesh, x, z }
   const grassChunks = [];
   const buildGrass = (list, { shadow = false } = {}) => {
     const cells = new Map();
@@ -1179,6 +1192,7 @@ export function createWorld(scene) {
       m.rotation.set((wr() - 0.5) * 0.14, wr() * 6, (wr() - 0.5) * 0.14);
       m.castShadow = true;
       scene.add(m);
+      decor.push({ mesh: m, x: sp.x, z: sp.z });
       colliders.push({ x: sp.x, z: sp.z, r: 0.25 });
     }
 
@@ -1440,6 +1454,13 @@ export function createWorld(scene) {
         pos.z = st.cz + (rz * st.R) / r;
       }
     },
+    get drawScale() {
+      return drawScale;
+    },
+    /** 描く距離の倍率を変える（草・飾り・虫・素材を、どこまで描くか） */
+    setDrawScale(k) {
+      drawScale = k;
+    },
     setGrassShadows(on) {
       for (const c of grassChunks) if (c.inner) c.mesh.castShadow = on;
       clovers.castShadow = on;
@@ -1452,10 +1473,11 @@ export function createWorld(scene) {
       sky.position.copy(camera.position);
       // 遠い草のブロックは本数をへらす（近くはそのまま）。数フレームに1回だけ見なおす
       if ((lodTick++ & 7) === 0) {
+        for (const o of decor) o.mesh.visible = Math.hypot(o.x - focus.x, o.z - focus.z) < 215 * drawScale;
         for (const c of grassChunks) {
           const d = Math.hypot(c.cx - focus.x, c.cz - focus.z);
           const k = d < 42 ? 1 : d < 80 ? 0.6 : 0.35;
-          c.mesh.count = d > 270 ? 0 : Math.max(1, Math.round(c.full * k)); // 霧でかすむほど遠い草は描かない
+          c.mesh.count = d > 215 * drawScale ? 0 : Math.max(1, Math.round(c.full * k)); // 霧でかすむほど遠い草は描かない
         }
       }
       // 影は小人のまわりだけ計算する

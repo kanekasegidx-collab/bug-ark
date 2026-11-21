@@ -66,9 +66,17 @@ export class Environment {
     scene.add(this.rainMesh);
     this.fall = 0;
 
-    this.baseFogNear = scene.fog.near;
-    this.baseFogFar = scene.fog.far;
+    this.fogNear0 = scene.fog.near;
+    this.fogFar0 = scene.fog.far;
+    this.baseFogNear = this.fogNear0;
+    this.baseFogFar = this.fogFar0;
     this.apply(0, new THREE.Vector3());
+  }
+
+  /** 霧の距離の倍率（描く距離をちぢめるとき、遠くが急に消えないよう、霧もいっしょにちぢめる） */
+  setFogScale(k) {
+    this.baseFogNear = this.fogNear0 * k;
+    this.baseFogFar = this.fogFar0 * k;
   }
 
   get isNight() {

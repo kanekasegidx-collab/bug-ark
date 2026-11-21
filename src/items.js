@@ -234,7 +234,8 @@ export class Pickups {
     }
   }
 
-  update(dt, time) {
+  update(dt, time, focus, drawScale = 1) {
+    const showR = 140 * drawScale; // これより遠い素材は描かない
     for (const it of this.list) {
       if (it.taken) {
         if (time >= it.respawnAt) {
@@ -243,6 +244,14 @@ export class Pickups {
           it.grow = 0;
         }
         continue;
+      }
+      if (focus) {
+        const far = Math.abs(it.x - focus.x) + Math.abs(it.z - focus.z) > showR * 1.4 || Math.hypot(it.x - focus.x, it.z - focus.z) > showR;
+        if (far) {
+          it.group.visible = false;
+          continue; // 遠くの素材は、動かさない
+        }
+        it.group.visible = true;
       }
       it.grow = Math.min(1, it.grow + dt * 2);
       it.mesh.position.y = 0.4 + Math.sin(time * 2 + it.phase) * 0.08;

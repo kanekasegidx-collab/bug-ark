@@ -1,5 +1,6 @@
 // カブトムシの見た目と動き（歩く・怒る・眠る・羽を開いて飛ぶ）
 // 重い体を左右にゆらしながら、のしのし歩く。頭ごとツノをふり上げて、相手を投げとばす。
+import { seg, ico } from './detail.js';
 import * as THREE from 'three';
 import { tint, lowPolyMaterial } from '../util.js';
 import { bar, makeBone, attachToBone, finishJoints, jointLeg, feeler, stepLeg, restLeg, gaitK, walkPhase } from './parts.js';
@@ -24,13 +25,13 @@ export function createBeetleModel(rng) {
 
   // 胴体（羽の下）・胸は、動かない中心。胸と羽は重ねて、すき間やくびれができないようにする
   const core = makeBone(body, [0, 0, 0]);
-  const coreGeo = new THREE.SphereGeometry(1, 8, 5);
+  const coreGeo = new THREE.SphereGeometry(1, seg(8), seg(5));
   coreGeo.scale(1.3, 0.55, 1.75);
   coreGeo.translate(0, BODY_Y + 0.35, -0.95);
-  const thorax = new THREE.SphereGeometry(1, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2);
+  const thorax = new THREE.SphereGeometry(1, seg(8), seg(4), 0, Math.PI * 2, 0, Math.PI / 2);
   thorax.scale(1.32, 0.95, 1.1);
   thorax.translate(0, BODY_Y + 0.25, 1.45);
-  const chest = new THREE.SphereGeometry(1, 8, 4);
+  const chest = new THREE.SphereGeometry(1, seg(8), seg(4));
   chest.scale(1.15, 0.5, 1.0);
   chest.translate(0, BODY_Y + 0.25, 1.45);
   add(core, tint(coreGeo, DARK, 0x3a2416));
@@ -42,7 +43,7 @@ export function createBeetleModel(rng) {
   const HZ = 2.68; // 頭の中心の前後位置
   const neck = [0, BODY_Y + 0.35, 2.1];
   const head = makeBone(core, neck);
-  const headGeo = new THREE.IcosahedronGeometry(0.55, 1);
+  const headGeo = new THREE.IcosahedronGeometry(0.55, ico(1));
   headGeo.scale(1.05, 0.7, 1);
   headGeo.translate(0, BODY_Y + 0.38, HZ);
   add(head, tint(headGeo, DARK, 0x3a2416));
@@ -52,7 +53,7 @@ export function createBeetleModel(rng) {
   add(head, bar([0, 2.3, HZ + 1.27], [0.6, 2.95, HZ + 1.6], 0.14, 0x5a3118, 0x6b3a1c));
   add(head, bar([0, 2.3, HZ + 1.27], [-0.6, 2.95, HZ + 1.6], 0.14, 0x5a3118, 0x6b3a1c));
   for (const s of [1, -1]) {
-    const eye = new THREE.IcosahedronGeometry(0.12, 0);
+    const eye = new THREE.IcosahedronGeometry(0.12, ico(0));
     eye.translate(s * 0.42, BODY_Y + 0.45, HZ + 0.22);
     add(head, tint(eye, 0x0c0a08));
   }
@@ -66,7 +67,7 @@ export function createBeetleModel(rng) {
   const hinge = [0, BODY_Y + 0.35, 0.95];
   const elytra = [];
   for (const s of [1, -1]) {
-    const dome = new THREE.SphereGeometry(1, 6, 4, s > 0 ? Math.PI / 2 : -Math.PI / 2, Math.PI, 0, Math.PI / 2);
+    const dome = new THREE.SphereGeometry(1, seg(6), seg(4), s > 0 ? Math.PI / 2 : -Math.PI / 2, Math.PI, 0, Math.PI / 2);
     dome.scale(1.45, 1.05, 1.95);
     dome.translate(0, hinge[1], hinge[2] - 1.95);
     const bone = makeBone(core, hinge);

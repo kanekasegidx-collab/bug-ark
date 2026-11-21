@@ -107,7 +107,7 @@ export class Bugs {
     const pp = ctx.player.pos;
     for (const b of this.list) {
       // 遠く（霧の向こう）にいる野生の虫は、近づくまで止めておく（広いマップを重くしないため）
-      if (!b.tamed && !b.mounted && Math.abs(b.pos.x - pp.x) + Math.abs(b.pos.z - pp.z) > FAR_SLEEP) { b.farAsleep = true; continue; }
+      if (!b.tamed && !b.mounted && Math.abs(b.pos.x - pp.x) + Math.abs(b.pos.z - pp.z) > FAR_SLEEP) { b.farAsleep = true; b.model.group.visible = false; continue; }
       b.farAsleep = false;
       b.update(dt, ctx);
     }

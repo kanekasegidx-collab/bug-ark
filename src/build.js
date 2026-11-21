@@ -99,7 +99,7 @@ export const PIECES = {
 export const PIECE_ORDER = ['fence', 'roof', 'bed', 'flag'];
 
 const PLACE_DIST = 3.4; // 小人の何歩先に置くか
-const LINK_REACH = 10; // 狙った場所から、これ以内のつなぎ目だけを候補にする
+const LINK_REACH = 4.5; // 狙った場所から、これ以内にあるつなぎ目にだけ吸いつく。これより離れた所は、自由に置ける
 const GUIDE_RANGE = 28; // 小人からこの範囲の、置いた物のつなぎ目を光らせる
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]; // 置いた物から見た、4つのつなぎ目の向き（右・左・奥・手前）
 const ROT_STEP = Math.PI / 8;
@@ -250,7 +250,7 @@ export class Builder {
       spot.x = aimX;
       spot.z = aimZ;
       spot.yaw = camYaw + this.rot;
-      this.note = '1個目は、好きな場所に置ける。2個目からは、置いた物につなげて広げる';
+      this.note = '1個目は、好きな場所に置ける。置いた物のつなぎ目に近づくと、吸いついて連結する';
       free = this.spotFree(ctx, spot);
       reasonFree = 'ここには置けない';
       this.guides.visible = false;
@@ -283,12 +283,13 @@ export class Builder {
         reasonFree = 'ここは、ほかの物や虫とぶつかる（Zで向きを変えるか、別のつなぎ目へ）';
         this.note = 'つなぎ目に吸いつく。Z・Xで向きを変える';
       } else {
+        // つなぎ目から離れた所は、1個目と同じように、好きな場所・好きな向きで置ける
         spot.x = aimX;
         spot.z = aimZ;
         spot.yaw = camYaw + this.rot;
-        free = false;
-        reasonFree = '光るつなぎ目に近づいて、そこへつなげよう';
-        this.note = '2個目からは、置いた物のつなぎ目（光る印）につなげて広げる';
+        free = this.spotFree(ctx, spot);
+        reasonFree = 'ここには置けない';
+        this.note = '光るつなぎ目に近づくと、吸いついて連結する。離れた所は、好きな場所に置ける';
       }
     }
     this.ok = !!free && afford;

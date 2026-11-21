@@ -751,6 +751,18 @@ try {
   await game(() => { window.__bugArk.builder.select(0); });
   await advance(3);
   check(await game(() => { const b = window.__bugArk.builder; return b.guides.visible && b.guides.count > 0 && b.link !== null; }), '建築のガイド：あいているつなぎ目に光る印が出て、見本が吸いつく');
+  check(await game(() => {
+    // つなぎ目から遠くはなれた所では、吸いつかずに、自由に置ける（つなぎ目からしか置けない、にはならない）
+    const g = window.__bugArk;
+    const p0 = { x: g.player.pos.x, z: g.player.pos.z };
+    g.player.pos.x -= 40;
+    g.player.pos.z -= 40;
+    g.builder.update(g.ctx, g.rig.yaw);
+    const free = g.builder.link === null && g.builder.reason !== 'ここには置けない'; // 材料不足でなければ、置ける場所と判定される
+    g.player.pos.x = p0.x;
+    g.player.pos.z = p0.z;
+    return free;
+  }), '建築のガイド：つなぎ目から遠い所は、吸いつかずに自由に置ける');
   check(await game(() => { const g = window.__bugArk; const b = g.builder; const before = b.turn; b.rotate(1); const t1 = b.turn; b.rotate(-1); return t1 === (before + 1) % 4 && b.turn === before; }), '建築のガイド：Z・Xで、連結する向きを90度ずつ変えられる');
   check(await game(() => {
     // ふさがっているつなぎ目には、もう連結しない（同じ場所に重ねて置けない）
@@ -2184,6 +2196,35 @@ try {
       return { far: farBug ? farBug.farAsleep === true : null, near: nearBug ? nearBug.farAsleep === false : null };
     });
     check(sleeping.far === true && sleeping.near === true, '遠く（霧の向こう）の野生の虫は止まっていて、近くの虫は動いている');
+    const lite = await game(() => {
+      const g = window.__bugArk;
+      // ベンチの脚（公園の南のはて）と、遠くの木の幹には、当たり判定がある
+      const c = Math.cos(0.12);
+      const sn = Math.sin(0.12);
+      const leg = { x: 15 + 70 * c + 22 * sn, z: -135 - 70 * sn + 22 * c };
+      const pos = { x: leg.x, y: g.world.heightAt(leg.x, leg.z), z: leg.z };
+      g.world.resolve(pos, 0.5, 0, pos.y);
+      const legPush = Math.hypot(pos.x - leg.x, pos.z - leg.z);
+      const tp = { x: 110, y: g.world.heightAt(110, 70), z: 70 };
+      g.world.resolve(tp, 0.5, 0, tp.y);
+      const trunkPush = Math.hypot(tp.x - 110, tp.z - 70);
+      // 遠い素材は描かない
+      const farPick = g.pickups.list.filter((it) => !it.taken && Math.hypot(it.x, it.z) > 170);
+      const hidden = farPick.every((it) => !it.group.visible);
+      const nearPick = g.pickups.list.filter((it) => !it.taken && Math.hypot(it.x, it.z) < 100);
+      const shown = nearPick.every((it) => it.group.visible);
+      // 画質を下げると、描く距離（霧・草・虫・素材）がちぢむ
+      const far0 = g.scene.fog.far;
+      g.applyQuality(2);
+      g.env.update(0.1, g.player.pos);
+      const scaled = g.world.drawScale < 1 && g.scene.fog.far < far0;
+      g.applyQuality(0);
+      g.env.update(0.1, g.player.pos);
+      return { legPush, trunkPush, hidden, shown, nFar: farPick.length, scaled, restored: g.world.drawScale === 1 && Math.abs(g.scene.fog.far - far0) < 1 };
+    });
+    check(lite.legPush >= 5.2 && lite.trunkPush >= 14.4, `ベンチの脚（押し出し ${lite.legPush.toFixed(1)}）と、遠くの木の幹（${lite.trunkPush.toFixed(1)}）に当たり判定がある`);
+    check(lite.nFar > 20 && lite.hidden && lite.shown, `遠くの素材（${lite.nFar}個）は描かず、近くの素材は描く`);
+    check(lite.scaled && lite.restored, '画質を下げると、霧・草・虫・素材を描く距離がちぢみ、もどすと元にもどる');
     // 遠くまで歩いて行って、そこに立てる
     await game(() => { const g = window.__bugArk; g.player.pos.set(400, g.world.heightAt(400, 100), 100); g.rig.focus.copy(g.player.pos); });
     await advance(20);

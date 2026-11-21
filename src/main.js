@@ -231,6 +231,9 @@ function boot() {
   function applyQuality(level) {
     quality.level = level;
     world.setGrassShadows(level < 2);
+    const k = [1, 0.85, 0.7, 0.55][Math.min(3, level)]; // 重い端末では、描く距離をちぢめる
+    world.setDrawScale(k);
+    env.setFogScale(k);
     world.sun.castShadow = level < 3;
     bugs.glow.visible = level < 2; // 重い端末では、ホタルの明かりを省く
     resize();
@@ -289,7 +292,7 @@ function boot() {
 
   // ---- 進行のヒント ----
   function guideText(nearWild) {
-    if (builder.active) return '1個目は好きな場所に、2個目からは光るつなぎ目に向かって、Qキーか左クリックで置く（Bキーで終わる）';
+    if (builder.active) return '好きな場所に置ける。光るつなぎ目に近づくと吸いついて連結する。Qキーか左クリックで置く（Bキーで終わる）';
     const tamedAny = bugs.list.some((b) => b.tamed);
     if (!tamedAny) {
       const berries = inventory.count('berry');
@@ -324,12 +327,16 @@ function boot() {
   // 仲間は、画面の外にいても、画面のふちに方向つきの目印が出る。
   const v = new THREE.Vector3();
   const view = { mode: 'hidden', x: 0, y: 0, dist: 0, angle: null };
+  let labelFrame = 0;
   function updateLabels() {
     const w = app.clientWidth;
     const h = app.clientHeight;
     const halfW = Math.max(60, w / 2 - 70);
     const halfH = Math.max(60, h / 2 - 125);
+    labelFrame++;
+    let labelIdx = 0;
     for (const b of bugs.list) {
+      labelIdx++;
       v.set(b.pos.x, b.pos.y + b.def.labelHeight + b.curl * 0.3, b.pos.z);
       const dPlayer = Math.hypot(b.pos.x - player.pos.x, b.pos.z - player.pos.z);
       v.applyMatrix4(camera.matrixWorldInverse);
@@ -377,6 +384,11 @@ function boot() {
       }
       view.x = sx;
       view.y = sy;
+      // 名札の更新は重いので、見えない物は何もせず、見えている物も数コマに1回にする（モードが変わったときはすぐ）
+      const prev = b.labelMode || 'hidden';
+      b.labelMode = view.mode;
+      if (view.mode === 'hidden' && prev === 'hidden') continue;
+      if (view.mode === prev && (labelFrame + labelIdx) % (view.mode === 'pin' ? 4 : 2) !== 0) continue;
       hud.updateBugLabel(b, view);
     }
 
@@ -486,7 +498,7 @@ function boot() {
 
     player.update(dt, input, rig.yaw, bugs.list);
     bugs.update(dt, ctx);
-    pickups.update(dt, state.time);
+    pickups.update(dt, state.time, player.pos, world.drawScale);
     tools.update(dt, ctx);
     harvest.update(dt * (env.raining ? 3 : 1)); // 雨の間は、キノコが早く生える
     builder.update(ctx, rig.yaw);

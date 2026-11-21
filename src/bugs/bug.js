@@ -858,7 +858,7 @@ export class Bug {
       g.rotation.set(0, this.yaw, 0);
     }
     const distP = Math.hypot(this.pos.x - ctx.player.pos.x, this.pos.z - ctx.player.pos.z);
-    this.model.group.visible = distP < 125 + this.def.lengthUnits * 10; // とても遠い虫は、まるごと描かない
+    this.model.group.visible = distP < (125 + this.def.lengthUnits * 10) * this.world.drawScale; // とても遠い虫は、まるごと描かない
     // 歩いた距離（体の大きさで割る）。脚の動きをこれに合わせるので、足がすべらない
     const scale = this.def.size * this.indiv.size;
     const stepLen = Math.hypot(this.pos.x - this.prevX, this.pos.z - this.prevZ);
