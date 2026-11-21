@@ -962,6 +962,8 @@ try {
   const ai = await idx('ant');
   await game(() => { window.__bugArk.player.hp = 100; });
   await near(ai, 5);
+  await advance(20);
+  console.log('  （参考）アリ', JSON.stringify(await game((i) => { const g = window.__bugArk; const b = g.bugs.list[i]; return { i, st: b.state, tamed: b.tamed, dead: b.dead, asleep: b.isAsleep, hid: b.dayHidden, far: b.farAsleep, rain: g.env.raining, mount: !!g.player.mount, d: Math.hypot(b.pos.x - g.player.pos.x, b.pos.z - g.player.pos.z), pos: [b.pos.x, b.pos.z], pp: [g.player.pos.x, g.player.pos.z], dy: g.player.pos.y - b.pos.y, hp: g.player.hp, dead2: g.player.dead, hurt: String(g.player.hurt).slice(0, 30) }; }, ai)));
   await until(() => window.__bugArk.player.hp < 100, null, 10);
   check(true, 'アリに見つかると、かみつかれて体力がへる');
   await lookAtBug(ai, 7, 0.4);
