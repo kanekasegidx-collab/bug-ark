@@ -62,8 +62,8 @@ kbd {
 #fade.flick { animation: flick 1.4s ease-out; }
 @keyframes flick { 0% { opacity: 0; } 12% { opacity: 0.8; } 26% { opacity: 0.05; } 40% { opacity: 0.55; } 60% { opacity: 0.1; } 100% { opacity: 0; } }
 #toasts { position: absolute; top: calc(var(--gt) + 58px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; max-width: calc(100% - var(--gl) - var(--gr)); }
-.toast { padding: 6px 14px; font-size: 14px; font-weight: 700; background: var(--ink); color: var(--paper); border-radius: 2px; animation: toast-in 0.25s ease-out; transition: opacity 0.5s; }
-.toast.good { background: var(--leaf); }
+.toast { padding: 3px 9px; font-size: 11px; font-weight: 700; background: color-mix(in srgb, var(--ink) 45%, transparent); color: var(--paper); pointer-events: none; border-radius: 2px; animation: toast-in 0.25s ease-out; transition: opacity 0.5s; }
+.toast.good { background: color-mix(in srgb, var(--leaf) 50%, transparent); }
 .toast.out { opacity: 0; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 

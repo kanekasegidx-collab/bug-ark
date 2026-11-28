@@ -197,7 +197,11 @@ function boot() {
     hud.growthDirty = true;
   };
   input.onTouchMode = () => hud.enableTouch();
-  input.onLongPress = () => hud.toggleSheet(true);
+  // 長押し：足もとに拾える物があれば回収（Eキーと同じ）。なければメニューを開く
+  input.onLongPress = () => {
+    if (state.running && pickups.nearest(player.pos, PICKUP_RANGE)) input.press('KeyE');
+    else hud.toggleSheet(true);
+  };
   hud.el.pauseBtn.addEventListener('click', () => {
     if (state.running) pause();
   });
@@ -283,7 +287,7 @@ function boot() {
       run();
       if (!state.hintedDrag) {
         state.hintedDrag = true;
-        hud.toast(input.isTouch ? '左で移動（端まで倒すと走る）、右をなぞって視点。タップ＝使う・2回タップ＝ジャンプ・長押し＝メニュー' : 'マウスをドラッグすると、視点を回せます');
+        hud.toast(input.isTouch ? '左で移動（端まで倒すと走る）、右をなぞって視点。タップ＝使う・2回タップ＝ジャンプ・長押し＝拾う／メニュー' : 'マウスをドラッグすると、視点を回せます');
       }
     } else {
       hud.showOverlay('pause', 'もう一度ボタンを押してください');

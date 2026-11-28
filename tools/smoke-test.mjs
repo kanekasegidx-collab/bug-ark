@@ -1255,6 +1255,17 @@ try {
   check(gesture.tap && gesture.tap.includes('press KeyQ'), '画面をタップすると、手に持った物を使う（Qと同じ）');
   check(gesture.held && gesture.jumped && gesture.released && gesture.dbl.includes('hold Space true'), '2回タップして押したままにすると、ジャンプする（はなすと止まる）');
   check(gesture.sheet && !gesture.longLog.includes('press KeyQ'), '画面を長押しすると、メニューが開く（タップ扱いにならない）');
+  // 長押し：足もとに拾える物があれば、メニューではなく回収する
+  const pebblesBefore = await game(() => {
+    const g = window.__bugArk;
+    g.pickups.drop('pebble', g.player.pos.x + 0.5, g.player.pos.z);
+    const n = g.inventory.count('pebble');
+    g.input.onLongPress();
+    return n;
+  });
+  await advance(3);
+  const longPick = await game((n) => { const g = window.__bugArk; return { got: g.inventory.count('pebble') - n, sheet: !document.getElementById('sheet').hidden }; }, pebblesBefore);
+  check(longPick && longPick.got === 1 && !longPick.sheet, '足もとに拾える物があるとき、長押しで回収できる（メニューは開かない）');
   check(gesture.drag && !gesture.drag.includes('press KeyQ'), '指をなぞって視点を回しても、タップ扱いにならない');
   await game(() => { const g = window.__bugArk; g.hud.toggleSheet(false); });
   await advance(3); // なぞった分の視点の動きを、ここで使いきっておく（あとの確認に持ちこさない）
