@@ -194,7 +194,7 @@ export class Hud {
     if (!rec) {
       const el = document.createElement('div');
       el.className = 'tag pin flag';
-      el.innerHTML = `<span class="tag-arrow">▲</span><span class="tag-name">旗</span><span class="tag-dist"></span>`;
+      el.innerHTML = `<span class="tag-arrow">▲</span><span class="tag-name">${item.label || '旗'}</span><span class="tag-dist"></span>`;
       this.el.labels.appendChild(el);
       rec = { el, arrow: el.querySelector('.tag-arrow'), distEl: el.querySelector('.tag-dist'), dist: -1, shown: true };
       this.flagEls.set(item, rec);

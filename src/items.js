@@ -141,6 +141,9 @@ export class Pickups {
     this.list = [];
     this.scene = scene;
     this.world = world;
+    this.uidNext = 1; // 通信プレイで、同じ物を指すための番号（置いた順に同じになる）
+    this.onNet = null; // 通信プレイ：変化を知らせる（ホスト側）
+    this.guestMode = false; // 通信プレイ（ゲスト側）：生えなおしはホストの知らせに従う
     const rng = mulberry32(777);
     const t = WORLD.tree;
     const p = WORLD.puddle;
@@ -182,6 +185,7 @@ export class Pickups {
     const it = this.spawn(id, x, z, (this.dropRng ||= mulberry32(31)));
     it.once = true;
     it.grow = 0;
+    if (this.onNet) this.onNet({ k: 'drop', u: it.uid, id, x, z });
     return it;
   }
 
@@ -196,7 +200,7 @@ export class Pickups {
     const y = this.world.heightAt(x, z);
     group.position.set(x, y, z);
     this.scene.add(group);
-    const it = { id, x, z, y, group, mesh, ring, taken: false, respawnAt: 0, phase: rng() * 6, grow: 1, once: false };
+    const it = { uid: this.uidNext++, id, x, z, y, group, mesh, ring, taken: false, respawnAt: 0, phase: rng() * 6, grow: 1, once: false };
     this.list.push(it);
     return it;
   }
@@ -222,12 +226,28 @@ export class Pickups {
     if (i < 0) return;
     this.scene.remove(it.group);
     this.list.splice(i, 1);
+    if (this.onNet) this.onNet({ k: 'remove', u: it.uid });
+  }
+
+  /** 通信プレイ（ゲスト側）：ホストが置いた「落ちている物」を、同じ番号で置く */
+  spawnRemote(u, id, x, z) {
+    if (this.byUid(u)) return null;
+    const it = this.spawn(id, x, z, (this.dropRng ||= mulberry32(31)));
+    it.uid = u;
+    it.once = true;
+    it.grow = 0;
+    return it;
+  }
+
+  byUid(u) {
+    return this.list.find((it) => it.uid === u) || null;
   }
 
   collect(it, time) {
     it.taken = true;
     it.group.visible = false;
     it.respawnAt = time + RESPAWN_SECONDS;
+    if (this.onNet) this.onNet({ k: 'take', u: it.uid });
     if (it.once) {
       this.scene.remove(it.group);
       this.list.splice(this.list.indexOf(it), 1);
@@ -238,10 +258,11 @@ export class Pickups {
     const showR = 140 * drawScale; // これより遠い素材は描かない
     for (const it of this.list) {
       if (it.taken) {
-        if (time >= it.respawnAt) {
+        if (time >= it.respawnAt && !this.guestMode) {
           it.taken = false;
           it.group.visible = true;
           it.grow = 0;
+          if (this.onNet) this.onNet({ k: 'back', u: it.uid });
         }
         continue;
       }

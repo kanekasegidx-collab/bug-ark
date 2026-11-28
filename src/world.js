@@ -702,6 +702,12 @@ function makePollenTexture() {
 export function createWorld(scene) {
   const rng = mulberry32(20261112);
   const colliders = []; // 通り抜けできない円（x, z, 半径）
+  /** 目印になる場所（画面に名前と距離を出す）。stage＝どの箱にあるか、h＝ピンの高さ */
+  const places = [
+    { label: '大きな木', x: WORLD.tree.x, z: WORLD.tree.z, h: 14, stage: 'park' },
+    { label: '水たまり', x: WORLD.puddle.x, z: WORLD.puddle.z, h: 6, stage: 'park' },
+    { label: '土管（南の箱へ）', x: DOORS.park.x, z: DOORS.park.z, h: 8, stage: 'park' },
+  ];
   // 円がふえたので、場所ごとに引き出せるようにする（遠くの円は調べない）。円を足す・外すと、自動で作りなおす
   const COL_CELL = 32;
   const COL_MARGIN = 6; // 円のまわりに、これだけ余白をもたせて登録する（体の大きな虫や、置く物の余裕ぶん）
@@ -1098,6 +1104,7 @@ export function createWorld(scene) {
       if (bigTreeSpots.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < 110)) continue;
       const r = 8 + wr() * 5;
       bigTreeSpots.push({ x: q.x, z: q.z, r });
+      places.push({ label: '巨大な木', x: q.x, z: q.z, h: 40, stage: 'park' });
       n++;
       const trunk = new THREE.Mesh(trunkGeo2, treeMat2);
       trunk.scale.set(r, 1, r);
@@ -1227,6 +1234,49 @@ export function createWorld(scene) {
     }
     buildGrass(wild);
     buildGrass(wall);
+
+    // 目印：石の輪（大きな石が円をえがいて立っている）。遠くからも見えて、集合場所になる
+    {
+      const lr = mulberry32(7001);
+      const stoneGeo = tint(new THREE.DodecahedronGeometry(1, 0), 0x6f6b64, 0x9a958b);
+      const stoneMat = lowPolyMaterial();
+      const altarGeo = tint(new THREE.CylinderGeometry(1, 1.1, 1, 9), 0x7d786f, 0xa8a398);
+      const circles = [];
+      for (let i = 0, n = 0; i < 300 && n < 3; i++) {
+        const a = lr() * Math.PI * 2;
+        const d = 140 + lr() * 240;
+        const cx = Math.cos(a) * d;
+        const cz = Math.sin(a) * d;
+        if (circles.some((c) => Math.hypot(c.x - cx, c.z - cz) < 150)) continue;
+        if (bigTreeSpots.some((o) => Math.hypot(o.x - cx, o.z - cz) < 40)) continue;
+        if (nearDoor(cx, cz, 30)) continue;
+        circles.push({ x: cx, z: cz });
+        n++;
+        const cy = heightAt(cx, cz);
+        const ring = 9;
+        for (let k = 0; k < ring; k++) {
+          const ang = (k / ring) * Math.PI * 2 + lr() * 0.12;
+          const sx = cx + Math.cos(ang) * 11;
+          const sz = cz + Math.sin(ang) * 11;
+          const h = 5 + lr() * 3;
+          const m = new THREE.Mesh(stoneGeo, stoneMat);
+          m.scale.set(2 + lr(), h, 2 + lr());
+          m.position.set(sx, heightAt(sx, sz) + h * 0.7, sz);
+          m.rotation.set((lr() - 0.5) * 0.2, lr() * 6, (lr() - 0.5) * 0.2);
+          m.castShadow = true;
+          m.receiveShadow = true;
+          scene.add(m);
+          colliders.push({ x: sx, z: sz, r: 2.4 });
+        }
+        const altar = new THREE.Mesh(altarGeo, stoneMat);
+        altar.scale.set(3.2, 1.6, 3.2);
+        altar.position.set(cx, cy + 0.6, cz);
+        altar.receiveShadow = true;
+        scene.add(altar);
+        colliders.push({ x: cx, z: cz, r: 3.4 });
+        places.push({ label: '石の輪', x: cx, z: cz, h: 12, stage: 'park' });
+      }
+    }
   }
 
   const focusSnap = new THREE.Vector3();
@@ -1321,6 +1371,7 @@ export function createWorld(scene) {
       for (let k = 0; k < 4; k++) leaves.push({ x, z, rot: a + (k - 1.5) * 0.7 + br() * 0.3, s: size * (0.8 + br() * 0.4), tilt: (br() - 0.5) * 0.2, tone: 0.7 + br() * 0.3 });
     }
     scene.add(makePipe(DOORS.tropic, colliders)); // 公園の箱へもどる土管
+    places.push({ label: '土管（公園へ）', x: DOORS.tropic.x, z: DOORS.tropic.z, h: 8, stage: 'tropic' });
     const leafMesh = new THREE.InstancedMesh(leafGeo, leafMat, leaves.length);
     leaves.forEach((l, i) => {
       dummy.position.set(l.x, heightAt(l.x, l.z) - 0.05, l.z);
@@ -1426,6 +1477,7 @@ export function createWorld(scene) {
     mushrooms,
     tree: WORLD.tree,
     doors: DOORS,
+    places,
     /** 円の当たり判定：めり込んでいたら外へ押し出す */
     resolve(pos, radius, minR = 0, footY = pos.y) {
       for (const c of near(pos.x, pos.z)) {

@@ -122,6 +122,34 @@
       <button id="start-btn" type="button">はじめる</button>
       <button id="install-btn" type="button" class="install" hidden>アプリとして入れる（ホーム画面に追加）</button>
       <p id="install-hint" class="fine" hidden>iPhone・iPad：Safari の画面下（または上）の共有ボタン（□に↑）をおして、「ホーム画面に追加」を選ぶと、アプリとして入れられます。</p>
+      <details id="coop-box">
+        <summary>通信プレイ（2人で遊ぶ）</summary>
+        <div class="coop-body">
+          <p id="coop-status" role="status">つながっていません</p>
+          <div id="coop-idle">
+            <button id="coop-host" type="button">部屋をつくる（ホスト）</button>
+            <button id="coop-join" type="button">部屋に入る（ゲスト）</button>
+            <p class="fine">ホストの世界に、ゲストが入って遊びます。サーバーは使わず、2人のブラウザを直接つなぎます。ホストが遊びをつづけている間だけ、通信できます。ゲストの記録は保存されません。</p>
+          </div>
+          <div id="coop-hostflow" hidden>
+            <p class="fine">① 下の合言葉を、友だちに送る（LINEなどで貼りつけて送れます）</p>
+            <textarea id="coop-hcode" readonly rows="3"></textarea>
+            <button id="coop-hcopy" type="button" class="quiet">合言葉をコピー</button>
+            <p class="fine">② 友だちから返ってきた「返事の合言葉」を、ここに貼る</p>
+            <textarea id="coop-hanswer" rows="3" placeholder="返事の合言葉を貼りつける"></textarea>
+            <button id="coop-hconnect" type="button">つなぐ</button>
+          </div>
+          <div id="coop-guestflow" hidden>
+            <p class="fine">① ホストから届いた合言葉を、ここに貼る</p>
+            <textarea id="coop-gcode" rows="3" placeholder="ホストの合言葉を貼りつける"></textarea>
+            <button id="coop-gmake" type="button">返事を作る</button>
+            <p class="fine">② できた「返事の合言葉」を、ホストに送る。ホストがつなぐと、自動で始まります</p>
+            <textarea id="coop-ganswer" readonly rows="3"></textarea>
+            <button id="coop-gcopy" type="button" class="quiet">返事をコピー</button>
+          </div>
+          <button id="coop-leave" type="button" class="quiet" hidden>通信をやめる</button>
+        </div>
+      </details>
       <p id="overlay-note" role="status"></p>
       <button id="reset-btn" type="button" class="quiet">記録を消して、最初からやり直す</button>
       <p class="fine">キーボードとマウス、または画面タッチで遊べます（タッチ：左側で移動、右側をなぞって視点、タップで使う、2回タップでジャンプ、長押しでメニュー）。持ち物・仲間・建てた物は、このブラウザに自動で保存されます。<kbd>Esc</kbd> で一時停止。くわしい操作は、遊んでいる間も左上に出ています。</p>

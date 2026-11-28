@@ -2345,6 +2345,52 @@ try {
     await shield(false);
   }
 
+  // ---- 場所の目印（ピン）と石の輪 ----
+  {
+    const pl = await game(() => {
+      const g = window.__bugArk;
+      const labels = g.world.places.map((p) => p.label);
+      const rings = g.world.places.filter((p) => p.label === '石の輪');
+      const ringsOk = rings.every((p) => Math.hypot(p.x, p.z) > 100 && Math.hypot(p.x, p.z) < 450 && g.world.colliders.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < 0.01));
+      return { labels, rings: rings.length, ringsOk, hasPipe: labels.includes('土管（南の箱へ）') };
+    });
+    check(pl.labels.includes('大きな木') && pl.labels.includes('水たまり') && pl.hasPipe, '場所の目印に、大きな木・水たまり・土管がある');
+    check(pl.rings >= 2 && pl.ringsOk, `外側に石の輪が${pl.rings}か所あり、中央の石は通り抜けられない`);
+    await game(() => { const g = window.__bugArk; g.state.markers = true; g.player.pos.set(0, g.world.heightAt(0, 0), 0); });
+    await advance(4);
+    const pins = await game(() => [...document.querySelectorAll('.tag.pin.flag')].filter((e) => !e.hidden).map((e) => e.textContent));
+    check(pins.length >= 1 && pins.length <= 5 + 1 && pins.some((t) => /歩/.test(t)), `場所の名前と距離が画面に出る（最大5つ：${pins.length}件）`);
+  }
+
+  // ---- 通信プレイ（1台でできる確認：合言葉・持ち主の振り分け）----
+  {
+    const co = await game(async () => {
+      const g = window.__bugArk;
+      const { coop } = g;
+      const res = { has: !!coop && typeof coop.startHost === 'function' };
+      res.notGuest = !coop.isGuest && !coop.isHost;
+      res.box = !!document.getElementById('coop-box');
+      return res;
+    });
+    check(co.has && co.notGuest && co.box, '通信プレイの部品と、はじめる画面の「通信プレイ」の枠がある（接続していない間は、ふつうの1人用）');
+    const own = await game(() => {
+      const g = window.__bugArk;
+      const b = g.bugs.list.find((x) => !x.tamed && x.def.taming.method === 'feed' && !x.dead);
+      const keep = { pos: b.pos.clone(), trust: b.trust };
+      b.feeder = 'guest';
+      b.pendingTame = true;
+      b.eatTimer = 0.01;
+      for (let i = 0; i < 3; i++) { g.state.time += 1 / 30; g.step(1 / 30); g.input.endFrame(); }
+      const after = { tamed: b.tamed, owner: b.owner, feederCleared: b.feeder === null };
+      b.tamed = false; // 確認のあと、元にもどす
+      b.owner = 'host';
+      b.trust = keep.trust;
+      b.state = 'idle';
+      return after;
+    });
+    check(own.tamed && own.owner === 'guest' && own.feederCleared, `ゲストが餌をあげて仲間にした虫の持ち主は、ゲストになる（${own.owner}）`);
+  }
+
   // ---- アプリとして入れられる（PWA）----
   {
     const pwa = await page.evaluate(async () => {

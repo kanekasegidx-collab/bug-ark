@@ -15,6 +15,8 @@ const FRONTIER_AVOID = Object.values(LAIRS);
 
 export class Bugs {
   constructor(scene, world) {
+    this.guestHero = null; // 通信プレイ：ゲストの小人（いるときだけ）
+    this.puppetMode = false; // 通信プレイ（ゲスト側）：虫の動きは、ホストから届いたものを映すだけ
     this.list = [];
     const rng = mulberry32(4242);
     for (const [typeId, def] of Object.entries(BUG_TYPES)) {
@@ -103,13 +105,39 @@ export class Bugs {
     return best;
   }
 
+  /** この虫が、いま気にする小人（通信プレイでは2人いる）。仲間は持ち主、野生の虫は近いほう */
+  heroFor(b, main) {
+    const guest = this.guestHero;
+    if (!guest) return main;
+    if (b.tamed) return b.owner === 'guest' ? guest : main;
+    const pos = (h) => (h.mount ? h.mount.pos : h.pos);
+    const a = pos(main);
+    const c = pos(guest);
+    return Math.abs(b.pos.x - c.x) + Math.abs(b.pos.z - c.z) < Math.abs(b.pos.x - a.x) + Math.abs(b.pos.z - a.z) ? guest : main;
+  }
+
   update(dt, ctx) {
-    const pp = ctx.player.pos;
+    const main = ctx.player;
+    const guest = this.guestHero;
     for (const b of this.list) {
+      if (this.puppetMode) {
+        // ゲスト側：ホストから届いた状態を映すだけ
+        b.update(dt, ctx);
+        continue;
+      }
+      const hero = this.heroFor(b, main);
+      ctx.player = hero;
       // 遠く（霧の向こう）にいる野生の虫は、近づくまで止めておく（広いマップを重くしないため）
-      if (!b.tamed && !b.mounted && Math.abs(b.pos.x - pp.x) + Math.abs(b.pos.z - pp.z) > FAR_SLEEP) { b.farAsleep = true; b.model.group.visible = false; continue; }
+      let far = Math.abs(b.pos.x - main.pos.x) + Math.abs(b.pos.z - main.pos.z) > FAR_SLEEP;
+      if (far && guest) far = Math.abs(b.pos.x - guest.pos.x) + Math.abs(b.pos.z - guest.pos.z) > FAR_SLEEP;
+      if (!b.tamed && !b.mounted && far) { b.farAsleep = true; b.model.group.visible = false; continue; }
       b.farAsleep = false;
       b.update(dt, ctx);
+    }
+    ctx.player = main;
+    if (this.puppetMode) {
+      this.updateGlow(dt, ctx);
+      return;
     }
     // 虫どうしが重ならないよう、近すぎたら少し離す（乗っている虫は動かさない）
     for (let i = 0; i < this.list.length; i++) {

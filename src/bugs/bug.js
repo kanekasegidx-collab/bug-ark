@@ -110,6 +110,11 @@ export class Bug {
     this.carrying = false; // 葉を運んでいるか（ハキリアリ）
     this.trailGoal = null;
     this.gatherT = 0; // 仲間になってから、次に物を運んでくるまでの時間
+    // 通信プレイ：owner＝仲間にした人（'host' か 'guest'）、feeder＝いま餌をあげている人、puppet＝ホストの動きをそのまま映すだけの虫（ゲスト側）
+    this.owner = 'host';
+    this.feeder = null;
+    this.puppet = false;
+    this.net = null;
   }
 
   /** いま、小人と戦う気でいる野生の虫か（襲ってくる気性の虫、または、たたかれて怒っている虫） */
@@ -749,6 +754,10 @@ export class Bug {
   }
 
   update(dt, ctx) {
+    if (this.puppet && !this.mounted) {
+      this.updatePuppet(dt, ctx);
+      return;
+    }
     // 夜にだけ出る虫：野生のうちは、昼になるとかくれ、夜になると出てくる
     if (this.def.nightOnly) {
       const night = !ctx.env || ctx.env.isNight;
@@ -829,6 +838,8 @@ export class Bug {
       if (this.eatTimer <= 0 && this.pendingTame) {
         this.pendingTame = false;
         this.tamed = true;
+        this.owner = this.feeder === 'guest' ? 'guest' : 'host';
+        this.feeder = null;
         this.state = 'idle';
         this.stun = 0;
         this.sleepTimer = 0;
@@ -844,6 +855,38 @@ export class Bug {
         this.events.push('tamed');
       }
     }
+    this.updateVisual(dt, ctx);
+  }
+
+  /** ゲスト側：ホストから届いた状態に合わせて、なめらかに動かすだけ（考えて動くのはホスト） */
+  updatePuppet(dt, ctx) {
+    const n = this.net;
+    if (this.dead || this.dayHidden) {
+      this.model.group.visible = false;
+      if (n) this.pos.set(n.x, n.y, n.z);
+      return;
+    }
+    if (n) {
+      if (Math.hypot(n.x - this.pos.x, n.z - this.pos.z) > 7) this.pos.set(n.x, n.y, n.z);
+      else {
+        const k = Math.min(1, dt * 14);
+        this.pos.x += (n.x - this.pos.x) * k;
+        this.pos.z += (n.z - this.pos.z) * k;
+        this.pos.y += (n.y - this.pos.y) * k;
+      }
+      this.yaw = angleDamp(this.yaw, n.yaw, 14, dt);
+    }
+    if (this.eatTimer > 0) this.eatTimer -= dt;
+    const pp = ctx.player.pos;
+    if (Math.abs(this.pos.x - pp.x) + Math.abs(this.pos.z - pp.z) > 330) {
+      this.model.group.visible = false; // 遠い虫は、描かない・動かさない
+      return;
+    }
+    this.updateVisual(dt, ctx);
+  }
+
+  /** 体の見た目（位置・向き・脚の動き）を、いまの状態に合わせる */
+  updateVisual(dt, ctx) {
     const curled = (this.state === 'curl' && !this.tamed) || this.rolling || this.shelled;
     this.curl = damp(this.curl, curled ? 1 : 0, 9, dt);
     this.fly = damp(this.fly, this.alt > 0.15 && !this.cling && !this.onSurface ? 1 : 0, 7, dt);

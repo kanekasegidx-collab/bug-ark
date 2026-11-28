@@ -21,6 +21,8 @@ import { getTamingMethod } from './taming/index.js';
 import { ATTACKS } from './attacks.js';
 import { Hud } from './hud.js';
 import { Sfx } from './audio.js';
+import { Coop } from './net/coop.js';
+import { bindCoopUi } from './net/coopUi.js';
 
 const PICKUP_RANGE = 2.3;
 const BUG_REACH = 2.85; // 虫に何かできる距離（体の表面から測る）
@@ -85,6 +87,9 @@ function boot() {
   const dex = new Dex(); // 虫の図鑑
   const stages = new Stages(scene, world, player, rig); // 箱（ステージ）の行き来：土管
   stages.allies = bugs.list;
+  // 通信プレイ（2人）。つながっていない間は、何もしない
+  const coop = new Coop({ scene, world, player, bugs, pickups, harvest, builder, tools, inventory, env, ctx, hud, stages, rig, state, sfx });
+  bindCoopUi(coop, hud);
 
   // ---- 記録の保存と読みこみ（持ち物・仲間・建てた物・小人の場所）----
   function collectSave() {
@@ -392,10 +397,16 @@ function boot() {
       hud.updateBugLabel(b, view);
     }
 
-    // 目印の旗：どこにいても、場所と距離が分かるように出す
-    for (const it of builder.placed) {
-      if (!it.def.marker) continue;
-      v.set(it.x, it.y + 3.6, it.z);
+    // 目印の旗と、場所の名前：どこにいても、場所と距離が分かるように出す
+    const here = stageAt(player.pos.x).id;
+    const nearPlaces = world.places.filter((pl) => pl.stage === here);
+    for (const pl of nearPlaces) pl.dist = Math.hypot(pl.x - player.pos.x, pl.z - player.pos.z);
+    nearPlaces.sort((a, b) => a.dist - b.dist);
+    const shownPlaces = new Set(nearPlaces.slice(0, 5));
+    const pins = builder.placed.filter((it) => it.def.marker).concat(world.places);
+    for (const it of pins) {
+      const isPlace = it.label !== undefined;
+      v.set(it.x, isPlace ? world.heightAt(it.x, it.z) + it.h : it.y + 3.6, it.z);
       view.dist = Math.hypot(it.x - player.pos.x, it.z - player.pos.z);
       v.applyMatrix4(camera.matrixWorldInverse);
       const behind = v.z > -0.2;
@@ -403,7 +414,7 @@ function boot() {
       const onScreen = !behind && Math.abs(v.x) < 1.02 && Math.abs(v.y) < 1.02;
       let ox = (v.x * 0.5) * w;
       let oy = (-v.y * 0.5) * h;
-      view.mode = state.markers && view.dist > 6 ? 'pin' : 'hidden';
+      view.mode = state.markers && view.dist > 6 && (!isPlace || shownPlaces.has(it)) ? 'pin' : 'hidden';
       view.angle = null;
       if (!onScreen) {
         if (behind) {
@@ -491,9 +502,13 @@ function boot() {
     if (builder.active) {
       if (input.wasPressed('KeyZ')) builder.rotate(1);
       if (input.wasPressed('KeyX')) builder.rotate(-1);
-      if (act) builder.place(ctx);
+      if (act) {
+        if (coop.isGuest) coop.guestBuild();
+        else builder.place(ctx);
+      }
     } else if (act) {
-      tools.use(ctx, rig.yaw);
+      if (coop.isGuest) coop.guestUse(rig.yaw);
+      else tools.use(ctx, rig.yaw);
     }
 
     player.update(dt, input, rig.yaw, bugs.list);
@@ -522,6 +537,7 @@ function boot() {
         // たおれたら、寝床（なければ最初の場所）で目をさます。持ち物や仲間はそのまま
         const bed = [...builder.placed].reverse().find((it) => it.id === 'bed');
         player.reviveAt(bed ? bed.x + 1.3 : 0, bed ? bed.z : 0);
+        coop.noteDown();
         for (const b of bugs.list) if (b.isEnemy && b.state === 'chase') b.state = 'return';
         rig.focus.copy(player.pos);
         sfx.play('ko');
@@ -591,7 +607,8 @@ function boot() {
       hud.renderItems(inventory, null, tools.equipped);
     }
 
-    for (const b of bugs.list) {
+    bugs.list.forEach((b, bi) => {
+      coop.relayBugEvents(bi, b.events);
       for (const ev of b.events) {
         if (ev === 'startled') {
           sfx.play('startle');
@@ -605,6 +622,7 @@ function boot() {
           hud.heart(b.screenX || 0, (b.screenY || 0) - 20);
           save();
         } else if (ev === 'gift') {
+          if (coop.isGuest ? b.owner !== 'guest' : b.owner === 'guest') continue; // 贈り物は、仲間にした本人にだけ届く
           // 仲間のハキリアリが、葉っぱを運んできてくれた
           const item = b.def.gathers.item;
           inventory.add(item, 1);
@@ -619,6 +637,7 @@ function boot() {
           sfx.play('ko');
           hud.toast(`${b.def.name}を倒した`, 'good');
           // 近くにいる仲間にも、経験値がわけられる（とどめを刺した虫は、倒したときにもらい済み）
+          if (coop.isGuest) continue; // 倒した後の処理（経験値・落とし物）は、ホストがやる
           for (const a of bugs.list) {
             if (a.tamed && !a.dead && a !== b.killedBy && Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z) < 45) a.gainExp(b.def.hp * 0.3);
           }
@@ -678,7 +697,7 @@ function boot() {
         }
       }
       b.events.length = 0;
-    }
+    });
 
     // 号令：正面にいる敵（いなければ、いちばん近い敵）に、ついてきている仲間を向かわせる
     const fighters = bugs.list.filter((b) => b.tamed && !b.mounted && b.def.combat && b.order !== 'stay');
@@ -700,7 +719,8 @@ function boot() {
       }
     }
     if (input.wasPressed('KeyY')) {
-      if (!fighters.length) hud.toast('戦える仲間が、そばにいない');
+      if (coop.isGuest) hud.toast('号令は、いまはホストだけが使えます');
+      else if (!fighters.length) hud.toast('戦える仲間が、そばにいない');
       else if (!nearFoe) hud.toast('近くに敵がいない');
       else {
         for (const b of fighters) b.foe = nearFoe;
@@ -714,6 +734,7 @@ function boot() {
       const friends = bugs.list.filter((b) => b.tamed && b !== player.mount);
       if (friends.length) {
         for (const b of friends) b.setOrder('follow');
+        coop.noteWhistle();
         sfx.play('whistle');
         hud.toast('口笛を吹いた。仲間がこちらへ向かってくる');
       } else {
@@ -735,7 +756,7 @@ function boot() {
     }
 
     // 近くの仲間と、近くの野生の虫は、別々に探す（両方がそばにいても、どちらにも操作できるように）
-    const nearFriend = bugs.nearest(player.pos, BUG_REACH, (b) => b.tamed && b !== player.mount);
+    const nearFriend = bugs.nearest(player.pos, BUG_REACH, (b) => b.tamed && b !== player.mount && !b.mounted && !b.occupied);
     const nearStranger = bugs.nearest(player.pos, BUG_REACH + 3.2, (b) => !b.tamed && Math.abs(b.pos.y - player.pos.y) < 4 && (b.def.taming.method === 'patience' || Math.hypot(b.pos.x - player.pos.x, b.pos.z - player.pos.z) - b.def.radius < BUG_REACH)); // 高く飛んでいるときは、真下の虫は対象にしない
     let nearWild = null;
     if (player.isMounted) {
@@ -780,6 +801,7 @@ function boot() {
       prompts.push({ keyLabel: 'T', text: staying ? 'ついてこさせる' : 'ここで待たせる' });
       if (input.wasPressed('KeyT')) {
         near.setOrder(staying ? 'follow' : 'stay');
+        coop.noteOrder(near);
         sfx.play('order');
         hud.toast(staying ? `${near.def.name}：ついてくる` : `${near.def.name}：ここで待つ`);
       }
@@ -791,9 +813,13 @@ function boot() {
       const action = method.getAction(near, ctx);
       if (action) {
         prompts.push(action);
-        if (action.key && input.wasPressed(action.key) && method.perform(near, ctx)) {
-          sfx.play('eat');
-          hud.heart(near.screenX || 0, (near.screenY || 0) - 10);
+        if (action.key && input.wasPressed(action.key)) {
+          if (!coop.isGuest) near.feeder = 'host'; // 通信プレイ：仲間にした人が持ち主になる
+          const done = coop.isGuest ? coop.guestFeed(near) : method.perform(near, ctx);
+          if (done) {
+            sfx.play('eat');
+            hud.heart(near.screenX || 0, (near.screenY || 0) - 10);
+          }
         }
       }
     }
@@ -803,6 +829,7 @@ function boot() {
     if (doorNear && !builder.active) prompts.unshift({ hint: `土管の奥へ入ると、${STAGE_NAMES[doorNear.to]}へ行ける（仲間もいっしょに来る）` });
     for (const ev of stages.events) {
       if (ev.kind === 'arrive') {
+        coop.noteStage(player.pos.x, player.pos.z, -Math.sin(rig.yaw), -Math.cos(rig.yaw));
         sfx.play('tame');
         if (ev.stage === 'tropic') {
           state.biomeSeen = true;
@@ -826,7 +853,10 @@ function boot() {
       const built = builder.nearest(player.pos, 4);
       if (built) {
         prompts.push({ keyLabel: 'V', text: `${built.def.name}をこわす` });
-        if (input.wasPressed('KeyV')) builder.remove(built, ctx);
+        if (input.wasPressed('KeyV')) {
+          if (coop.isGuest) coop.guestUnbuild(built);
+          else builder.remove(built, ctx);
+        }
       }
       prompts.push({ keyLabel: 'B', text: '終わる' });
     } else if (!player.isMounted) {
@@ -843,6 +873,7 @@ function boot() {
     input.autoRun = !player.isMounted;
     hud.setPrompts(prompts);
     hud.setGuide(guideText(nearWild));
+    coop.update(dt);
 
     // 自動保存
     state.saveTimer -= dt;
@@ -878,6 +909,7 @@ function boot() {
     if (!state.started) rig.yaw += dt * 0.05;
     rig.update(dt, input, player.pos, 1.0, world);
     world.update(dt, state.visualTime, player.pos, camera, rig.viewDist);
+    coop.update(dt); // 一時停止中も、通信は切らない
   }
 
   let last = performance.now();
@@ -903,7 +935,7 @@ function boot() {
   requestAnimationFrame(frame);
 
   // 動作確認用（開発時にブラウザのコンソールや自動テストから中を見るための窓口）
-  window.__bugArk = { state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, stages, applyQuality, run, step, renderer, scene, camera, save, collectSave, env, ctx, dex, attacks: ATTACKS };
+  window.__bugArk = { coop, state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, stages, applyQuality, run, step, renderer, scene, camera, save, collectSave, env, ctx, dex, attacks: ATTACKS };
 }
 
 boot();

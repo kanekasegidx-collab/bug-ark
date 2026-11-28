@@ -35,6 +35,26 @@ export class Inventory {
     return true;
   }
 
+  /** いまの数を、そのまま写し取る（通信プレイで、操作の前後の差を求めるのに使う） */
+  snapshot() {
+    return { ...this.counts };
+  }
+
+  /** 数を、まるごと置きかえる */
+  setAll(counts) {
+    this.counts = { ...counts };
+    this.emit(null);
+  }
+
+  /** 操作の前後の「差」を足す（通信プレイ：ホストで起きた増減を、ゲストの持ち物に反映する） */
+  applyDelta(delta) {
+    for (const [id, n] of Object.entries(delta || {})) {
+      if (!Number.isFinite(n) || n === 0) continue;
+      this.counts[id] = Math.max(0, this.count(id) + n);
+      this.emit(id);
+    }
+  }
+
   onChange(fn) {
     this.listeners.push(fn);
   }

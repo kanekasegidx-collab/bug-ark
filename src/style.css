@@ -308,3 +308,12 @@ button.install { display: block; width: 100%; margin-top: 10px; padding: 9px 14p
 .gr-traits span { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: rgba(255, 255, 255, 0.14); color: #f1e9c6; }
 
 /* 手がかりの手帳 */
+
+/* 通信プレイ */
+#coop-box { margin: 12px 0 4px; border-top: 1px solid rgba(40, 50, 30, 0.25); padding-top: 8px; }
+#coop-box summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
+.coop-body { display: grid; gap: 6px; }
+.coop-body textarea { width: 100%; box-sizing: border-box; font: 12px/1.3 ui-monospace, monospace; resize: vertical; word-break: break-all; }
+.coop-body button { padding: 9px 10px; }
+.coop-body[hidden], .coop-body [hidden] { display: none !important; }
+#coop-status { margin: 0; font-size: 13px; font-weight: 700; color: var(--leaf); }

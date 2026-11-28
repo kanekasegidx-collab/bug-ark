@@ -114,6 +114,7 @@ export class Builder {
     this.active = false;
     this.index = 0;
     this.rot = 0; // 自分で回した角度
+    this.onNet = null; // 通信プレイ：置いた・こわしたをホストが知らせる
     this.placed = []; // 置いた物
     this.events = []; // 画面側に伝えたい出来事
     this.geos = {};
@@ -356,6 +357,7 @@ export class Builder {
     this.world.colliders.push(...colliders);
     const item = { id, def, mesh, colliders, x, y, z, yaw };
     this.placed.push(item);
+    if (this.onNet) this.onNet({ k: 'add', id, x, z, yaw });
     return item;
   }
 
@@ -380,7 +382,9 @@ export class Builder {
       if (i >= 0) this.world.colliders.splice(i, 1);
     }
     for (const [id, n] of Object.entries(item.def.needs)) ctx.inventory.add(id, n);
-    this.placed.splice(this.placed.indexOf(item), 1);
+    const index = this.placed.indexOf(item);
+    this.placed.splice(index, 1);
+    if (this.onNet) this.onNet({ k: 'del', i: index });
     this.events.push({ type: 'removed', item });
   }
 }
