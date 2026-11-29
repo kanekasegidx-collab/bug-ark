@@ -340,6 +340,23 @@ button.install { display: block; width: 100%; margin-top: 10px; padding: 9px 14p
 .coop-body[hidden], .coop-body [hidden] { display: none !important; }
 #coop-status { margin: 0; font-size: 13px; font-weight: 700; color: var(--leaf); }
 
+/* ---- タッチ操作のとき：画面の部品を小さく・半透明にして、景色を見やすくする ---- */
+#app.touch #guide { pointer-events: none; padding: 3px 9px; gap: 0 8px; background: color-mix(in srgb, var(--paper-soft) 55%, transparent); border-color: transparent; box-shadow: none; }
+#app.touch .guide-k { display: none; }
+#app.touch #guide-text { font-size: 12px; }
+#app.touch #vitals { transform-origin: top right; transform: scale(0.8); opacity: 0.65; pointer-events: none; }
+#app.touch #menu-btn { padding: 5px 9px; font-size: 12px; opacity: 0.7; }
+#app.touch .slot { width: 40px; height: 40px; background: color-mix(in srgb, var(--paper-soft) 70%, transparent); }
+#app.touch .slot svg { width: 24px; height: 24px; }
+#app.touch .slot.empty { display: none; } /* 持っていない物は出さない */
+#app.touch .slot.equipped { transform: translateY(-3px); }
+#app.touch #itembar { gap: 4px; }
+#app.touch .slot:nth-child(6) { margin-left: 0; }
+#app.touch .tag { opacity: 0.8; transform-origin: center bottom; }
+#app.touch .tag.pin:not(.tamed) { opacity: 0.45; }
+#app.touch .tag-sci, #app.touch .tag-extra { display: none; }
+#app.touch .prompt.hint { opacity: 0.7; }
+
 </style>
 
 <div id="app">
