@@ -11,16 +11,16 @@ const DUSK = 19;
 const C = {
   fogDay: new THREE.Color(0xdcefd9),
   fogDusk: new THREE.Color(0xf0c9a2),
-  fogNight: new THREE.Color(0x1a2738),
+  fogNight: new THREE.Color(0x2c3e5a),
   fogRain: new THREE.Color(0x9aa9ae),
   skyDay: new THREE.Color(1, 1, 1),
   skyDusk: new THREE.Color(1.0, 0.78, 0.62),
-  skyNight: new THREE.Color(0.13, 0.17, 0.3),
+  skyNight: new THREE.Color(0.2, 0.26, 0.42),
   sunDay: new THREE.Color(0xfff0cf),
   sunDusk: new THREE.Color(0xffb070),
   sunNight: new THREE.Color(0x8fa8ff), // 月明かり
   hemiDay: new THREE.Color(0xe4f4ff),
-  hemiNight: new THREE.Color(0x5a6c9a),
+  hemiNight: new THREE.Color(0x7b8fc4),
 };
 
 export class Environment {
@@ -123,9 +123,9 @@ export class Environment {
     const { sun, hemi, sky } = this.world;
     const tmp = this.tmp;
 
-    sun.intensity = lerp(0.32, 2.6, day) * (1 - 0.4 * rain);
+    sun.intensity = lerp(0.85, 2.6, day) * (1 - 0.4 * rain);
     sun.color.copy(C.sunNight).lerp(C.sunDay, day).lerp(C.sunDusk, glow * 0.7);
-    hemi.intensity = lerp(0.5, 1.25, day) * (1 - 0.2 * rain);
+    hemi.intensity = lerp(1.0, 1.25, day) * (1 - 0.2 * rain);
     hemi.color.copy(C.hemiNight).lerp(C.hemiDay, day);
 
     tmp.copy(C.fogNight).lerp(C.fogDay, day).lerp(C.fogDusk, glow * 0.6);
