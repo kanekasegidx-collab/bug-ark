@@ -785,16 +785,17 @@ function boot() {
           state.everFlew = true;
           prompts.push({ hint: '地面に降りると、Rキーで降りられる' });
         } else {
-          prompts.push({ keyLabel: 'R', text: '降りる' });
+          prompts.push({ keyLabel: 'R', text: '降りる', corner: 'left' }); // タッチでは左下の専用ボタン
           if (input.wasPressed('KeyR')) {
             player.dismount();
             sfx.play('off');
           }
         }
         const ability = mount.ability;
-        if (ability) prompts.push({ keyLabel: ability.keyLabel, text: ability.text });
+        // タッチでは、特技は右の丸ボタン1つだけ、攻撃はタップなので、下の案内には出さない
+        if (ability && !input.isTouch) prompts.push({ keyLabel: ability.keyLabel, text: ability.text });
         if (ability) special = { code: ability.keyLabel === 'Space' ? 'Space' : 'ShiftLeft', text: ability.touchText || '特技' };
-        if (mount.def.attack) prompts.push({ keyLabel: 'Q', text: mount.def.attack.name });
+        if (mount.def.attack && !input.isTouch) prompts.push({ keyLabel: 'Q', text: mount.def.attack.name });
         if (mount.def.ability && mount.def.ability.cling) {
           const dTree = Math.hypot(mount.pos.x - world.tree.x, mount.pos.z - world.tree.z) - world.tree.r;
           if (dTree < 14) prompts.push({ hint: '木に向かって進むと、幹につかまれる' });

@@ -423,13 +423,13 @@ export class Hud {
 
   /** 画面下の「E 拾う」などの案内。内容が変わったときだけ書きかえる。 */
   setPrompts(list) {
-    const key = list.map((p) => `${p.keyLabel || ''}|${p.text || p.hint}`).join('/');
+    const key = list.map((p) => `${p.keyLabel || ''}|${p.text || p.hint}|${p.corner || ''}`).join('/');
     if (key === this.promptKey) return;
     this.promptKey = key;
     this.el.prompts.replaceChildren(
       ...list.map((p) => {
         const div = document.createElement('div');
-        div.className = p.keyLabel ? 'prompt' : 'prompt hint';
+        div.className = (p.keyLabel ? 'prompt' : 'prompt hint') + (p.corner ? ` corner-${p.corner}` : '');
         // 案内は、押しても同じ操作ができる（押しつづける操作は、画面右下のボタンを使う）
         const code = p.key || codeOfLabel(p.keyLabel);
         if (code) div.addEventListener('pointerdown', () => this.onKey && this.onKey(code));
