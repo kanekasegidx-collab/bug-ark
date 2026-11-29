@@ -1254,7 +1254,7 @@ try {
   }).catch((e) => ({ error: String(e) }));
   check(gesture.tap && gesture.tap.includes('press KeyQ'), '画面をタップすると、手に持った物を使う（Qと同じ）');
   check(gesture.held && gesture.jumped && gesture.released && gesture.dbl.includes('hold Space true'), '2回タップして押したままにすると、ジャンプする（はなすと止まる）');
-  check(gesture.sheet && !gesture.longLog.includes('press KeyQ'), '画面を長押しすると、メニューが開く（タップ扱いにならない）');
+  check(!gesture.sheet && !gesture.longLog.includes('press KeyQ'), '画面を長押ししても、メニューは開かず、タップ扱いにもならない');
   // 長押し：足もとに拾える物があれば、メニューではなく回収する
   const pebblesBefore = await game(() => {
     const g = window.__bugArk;
@@ -1266,6 +1266,11 @@ try {
   await advance(3);
   const longPick = await game((n) => { const g = window.__bugArk; return { got: g.inventory.count('pebble') - n, sheet: !document.getElementById('sheet').hidden }; }, pebblesBefore);
   check(longPick && longPick.got === 1 && !longPick.sheet, '足もとに拾える物があるとき、長押しで回収できる（メニューは開かない）');
+  // 名札は、近い3匹まで（ふやしても、数コマあとには3つにおさまる）
+  await game(() => { const g = window.__bugArk; g.state.markers = true; });
+  await advance(12);
+  const tagCount = await game(() => [...window.__bugArk.hud.labelEls.values()].filter((r) => !r.el.hidden).length);
+  check(tagCount <= 3, `虫の名札は、近い3匹まで（${tagCount}）`);
   check(gesture.drag && !gesture.drag.includes('press KeyQ'), '指をなぞって視点を回しても、タップ扱いにならない');
   await game(() => { const g = window.__bugArk; g.hud.toggleSheet(false); });
   await advance(3); // なぞった分の視点の動きを、ここで使いきっておく（あとの確認に持ちこさない）

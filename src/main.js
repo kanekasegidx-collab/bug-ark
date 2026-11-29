@@ -197,10 +197,9 @@ function boot() {
     hud.growthDirty = true;
   };
   input.onTouchMode = () => hud.enableTouch();
-  // 長押し：足もとに拾える物があれば回収（Eキーと同じ）。なければメニューを開く
+  // 長押し：足もとに拾える物があれば回収（Eキーと同じ）。メニューは、左上のボタンを押したときだけ開く
   input.onLongPress = () => {
     if (state.running && pickups.nearest(player.pos, PICKUP_RANGE)) input.press('KeyE');
-    else hud.toggleSheet(true);
   };
   hud.el.pauseBtn.addEventListener('click', () => {
     if (state.running) pause();
@@ -287,7 +286,7 @@ function boot() {
       run();
       if (!state.hintedDrag) {
         state.hintedDrag = true;
-        hud.toast(input.isTouch ? '左で移動（端まで倒すと走る）、右をなぞって視点。タップ＝使う・2回タップ＝ジャンプ・長押し＝拾う／メニュー' : 'マウスをドラッグすると、視点を回せます');
+        hud.toast(input.isTouch ? '左で移動（端まで倒すと走る）、右をなぞって視点。タップ＝使う・2回タップ＝ジャンプ・長押し＝拾う、左上の☰＝メニュー' : 'マウスをドラッグすると、視点を回せます');
       }
     } else {
       hud.showOverlay('pause', 'もう一度ボタンを押してください');
@@ -337,6 +336,8 @@ function boot() {
   const v = new THREE.Vector3();
   const view = { mode: 'hidden', x: 0, y: 0, dist: 0, angle: null };
   let labelFrame = 0;
+  let labelAllowed = new Set();
+  const LABEL_MAX = 3;
   function updateLabels() {
     const w = app.clientWidth;
     const h = app.clientHeight;
@@ -344,6 +345,9 @@ function boot() {
     const halfH = Math.max(60, h / 2 - 125);
     labelFrame++;
     let labelIdx = 0;
+    // 名札を出すのは、近い3匹まで（前のコマで出したかった虫のうち、近い3匹）
+    const allowed = labelAllowed;
+    const wanted = [];
     for (const b of bugs.list) {
       labelIdx++;
       v.set(b.pos.x, b.pos.y + b.def.labelHeight + b.curl * 0.3, b.pos.z);
@@ -373,6 +377,10 @@ function boot() {
         if (onScreen && dPlayer < (noticed ? 26 : 9)) view.mode = 'full';
         else if (state.markers && onScreen && dPlayer < WILD_PIN_RANGE) view.mode = 'pin';
       }
+      if (view.mode !== 'hidden') {
+        wanted.push({ b, d: dPlayer });
+        if (allowed.size && !allowed.has(b)) view.mode = 'hidden';
+      }
       if (view.mode === 'pin') {
         // 画面の中央から見た方向を保ったまま、画面のふちの内側におさめる
         let ox = sx - w / 2;
@@ -400,6 +408,9 @@ function boot() {
       if (view.mode === prev && (labelFrame + labelIdx) % (view.mode === 'pin' ? 4 : 2) !== 0) continue;
       hud.updateBugLabel(b, view);
     }
+
+    wanted.sort((p, q) => p.d - q.d);
+    labelAllowed = new Set(wanted.slice(0, LABEL_MAX).map((r) => r.b));
 
     // 目印の旗と、場所の名前：どこにいても、場所と距離が分かるように出す
     const here = stageAt(player.pos.x).id;
