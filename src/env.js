@@ -32,10 +32,17 @@ export class Environment {
     this.auto = true; // false にすると、時刻と天気が勝手に変わらなくなる（自動の動作確認で、条件をそろえるために使う）
     this.rain = 0; // 雨の強さ（0〜1。なめらかに変わる）
     this.raining = false;
+    this.fogK = 0; // 霧の濃さ（0〜1。なめらかに変わる）
+    this.foggy = false;
+    this.fogTimer = 0; // 霧が晴れるまでの時間（秒）
+    this.fogRng = mulberry32(77); // 霧を出すかの判定用（雨の乱数の並びを変えないよう、別にする）
+    this.dayCount = 0; // 何日目か（0から）。季節の計算に使う
     this.weatherTimer = 150; // 次に天気が変わるまでの時間（秒）
     this.rng = mulberry32(2024);
     this.dark = 0; // 暗さ（0＝昼、1＝夜）
     this.tmp = new THREE.Color();
+    this.seasonColor = new THREE.Color();
+    this.fogGray = new THREE.Color();
 
     // 星（夜だけ見える）。空と一緒にカメラについてくる
     const starRng = mulberry32(5);
@@ -94,7 +101,21 @@ export class Environment {
   }
 
   get weatherName() {
-    return this.raining ? '雨' : '晴れ';
+    return this.raining ? '雨' : this.foggy ? '霧' : '晴れ';
+  }
+
+  /** 季節（3日ごとに、春→夏→秋→冬） */
+  get seasonIndex() {
+    return Math.floor(this.dayCount / 3) % 4;
+  }
+
+  get seasonName() {
+    return ['春', '夏', '秋', '冬'][this.seasonIndex];
+  }
+
+  setFog(on) {
+    this.foggy = on;
+    this.fogTimer = on ? 50 + this.fogRng() * 40 : 0;
   }
 
   setRain(on) {
@@ -105,11 +126,23 @@ export class Environment {
   update(dt, focus) {
     if (this.auto) {
       this.clock += dt / ((this.isNight ? HOUR_SECONDS_NIGHT : HOUR_SECONDS_DAY) * this.lenScale);
-      if (this.clock >= 24) this.clock -= 24;
+      if (this.clock >= 24) {
+        this.clock -= 24;
+        this.dayCount++;
+      }
       this.weatherTimer -= dt;
-      if (this.weatherTimer <= 0) this.setRain(!this.raining);
+      if (this.weatherTimer <= 0) {
+        // 雨が上がったあと、ときどき霧が出る
+        if (this.raining && !this.foggy && this.fogRng() < 0.35) this.setFog(true);
+        this.setRain(!this.raining);
+      }
+      if (this.foggy) {
+        this.fogTimer -= dt;
+        if (this.fogTimer <= 0 || this.raining) this.setFog(false);
+      }
     }
     this.rain = clamp(this.rain + (this.raining ? dt / 6 : -dt / 6), 0, 1);
+    this.fogK = clamp(this.fogK + (this.foggy ? dt / 5 : -dt / 5), 0, 1);
     this.apply(dt, focus);
   }
 
@@ -131,10 +164,14 @@ export class Environment {
 
     tmp.copy(C.fogNight).lerp(C.fogDay, day).lerp(C.fogDusk, glow * 0.6);
     tmp.lerp(C.fogRain, rain * 0.6 * day);
+    // 季節の色あい：夏はあたたかく、秋はだいだい、冬は青白く
+    const SEASON_TINT = [0xe6f5d8, 0xfff3c4, 0xf2c88f, 0xd8e6f2][this.seasonIndex];
+    tmp.lerp(this.seasonColor.set(SEASON_TINT), 0.16 * day);
+    tmp.lerp(this.fogGray.set(0xc9d1d4), this.fogK * 0.7 * day);
     this.scene.fog.color.copy(tmp);
     this.scene.background.copy(tmp);
-    this.scene.fog.near = this.baseFogNear * (1 - 0.35 * rain);
-    this.scene.fog.far = this.baseFogFar * (1 - 0.3 * rain);
+    this.scene.fog.near = this.baseFogNear * (1 - 0.35 * rain) * (1 - 0.85 * this.fogK);
+    this.scene.fog.far = this.baseFogFar * (1 - 0.3 * rain) * (1 - 0.6 * this.fogK);
 
     tmp.copy(C.skyNight).lerp(C.skyDay, day).lerp(C.skyDusk, glow * 0.7);
     tmp.multiplyScalar(1 - 0.35 * rain);

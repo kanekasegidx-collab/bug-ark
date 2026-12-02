@@ -364,7 +364,7 @@ export class Hud {
     this.hidePanels();
     this.el.ach.hidden = !open;
     if (open) {
-      this.el.achList.innerHTML = ach.html();
+      this.el.achList.innerHTML = ach.html(this.placeTotal || 0);
       this.el.achCount.textContent = `${ach.done.size} / ${ach.total}`;
     }
   }

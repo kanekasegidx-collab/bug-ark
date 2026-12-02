@@ -108,6 +108,7 @@ function boot() {
       dex: dex.toSave(),
       ach: ach.toSave(),
       clock: Math.round(env.clock * 100) / 100,
+      day: env.dayCount,
     };
   }
   function save() {
@@ -163,6 +164,7 @@ function boot() {
       state.everFlew = !!(data.flags && data.flags.everFlew);
       state.biomeSeen = !!(data.flags && data.flags.biomeSeen);
       if (Number.isFinite(data.clock) && data.clock >= 0 && data.clock < 24) env.clock = data.clock;
+      if (Number.isInteger(data.day) && data.day >= 0) env.dayCount = Math.min(data.day, 100000);
       return true;
     } catch {
       return false;
@@ -196,6 +198,7 @@ function boot() {
   // 画面の案内・ボタンを押したときも、キーを押したのと同じに扱う（タッチ操作のため）
   hud.onKey = (code) => input.press(code);
   hud.bindButtons(input);
+  hud.placeTotal = world.places.length;
   // 設定の画面：画面写真・記録の書き出し／読み込み
   buildSettingsPanel(document.getElementById('hud'), settings, {
     shot: async () => hud.toast((await takeScreenshot(renderer, scene, camera)) ? '画面写真を保存した' : '写真を保存できなかった'),
@@ -509,8 +512,18 @@ function boot() {
       maxLevel: bugs.list.reduce((m, b) => (b.tamed ? Math.max(m, b.growth.level) : m), 0),
       toolCount: TOOL_ORDER.reduce((n, id) => n + inventory.count(id), 0),
       bugTypeCount: Object.keys(BUG_TYPES).length,
+      placeCount: ach.places.size,
+      placeTotal: world.places.length,
+      seasons: ach.seasons,
       state, dex, builder, env,
     });
+    ach.seasons.add(env.seasonIndex);
+    for (const pl of world.places) {
+      if (!ach.places.has(pl.label) && stageAt(player.pos.x).id === pl.stage && Math.hypot(pl.x - player.pos.x, pl.z - player.pos.z) < 14) {
+        ach.places.add(pl.label);
+        hud.toast(`名所「${pl.label}」を見つけた（${ach.places.size}/${world.places.length}）`, 'good');
+      }
+    }
     for (const a of ach.events) {
       hud.toast(`実績「${a.name}」を達成！（Kキーか「実績」で見られる）`, 'good');
       sfx.play('tame');
@@ -954,7 +967,7 @@ function boot() {
 
     // 昼と夜、天気
     env.update(dt, focus);
-    hud.setClock(`${env.phaseName}・${env.weatherName}`);
+    hud.setClock(`${env.seasonName}・${env.phaseName}・${env.weatherName}`);
     if (env.phaseName !== lastPhase) {
       lastPhase = env.phaseName;
       if (lastPhase === '夜') hud.toast('夜になった。ホタルが出てくる');
@@ -1003,7 +1016,7 @@ function boot() {
   requestAnimationFrame(frame);
 
   // 動作確認用（開発時にブラウザのコンソールや自動テストから中を見るための窓口）
-  window.__bugArk = { coop, state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, stages, applyQuality, run, step, renderer, scene, camera, save, collectSave, env, ctx, dex, attacks: ATTACKS };
+  window.__bugArk = { ach, settings, coop, state, player, bugs, pickups, inventory, tools, harvest, builder, hud, rig, world, input, quality, stages, applyQuality, run, step, renderer, scene, camera, save, collectSave, env, ctx, dex, attacks: ATTACKS };
 }
 
 boot();

@@ -59,12 +59,18 @@ const ACHIEVEMENTS = [
   { id: 'lv5', name: 'ベテランの仲間', note: '仲間をレベル5にする', check: (g) => g.maxLevel >= 5 },
   { id: 'night', name: '夜のぼうけん', note: '夜に遊ぶ', check: (g) => g.env.isNight },
   { id: 'rain', name: '雨やどり', note: '雨の日に遊ぶ', check: (g) => g.env.raining },
+  { id: 'places3', name: '散歩好き', note: '名所を3か所見つける', check: (g) => g.placeCount >= 3 },
+  { id: 'placesAll', name: '地図づくり', note: 'すべての名所を見つける', check: (g) => g.placeTotal > 0 && g.placeCount >= g.placeTotal },
+  { id: 'season', name: '季節をひとめぐり', note: '春・夏・秋・冬を、すべて経験する', check: (g) => g.seasons.size >= 4 },
+  { id: 'fog', name: '霧の朝', note: '霧の中を歩く', check: (g) => g.env.foggy },
   { id: 'named', name: '名づけ親', note: '仲間に名前をつける', check: (g) => g.namedCount >= 1 },
 ];
 
 export class Achievements {
   constructor() {
     this.done = new Set();
+    this.places = new Set(); // 見つけた名所の名前
+    this.seasons = new Set(); // 経験した季節（0〜3）
     this.events = []; // 新しく達成したもの（画面に知らせたら空にする）
     this.timer = 0;
   }
@@ -89,15 +95,22 @@ export class Achievements {
   }
 
   toSave() {
-    return [...this.done];
+    return { done: [...this.done], places: [...this.places], seasons: [...this.seasons] };
   }
 
-  load(list) {
-    this.done = new Set((Array.isArray(list) ? list : []).filter((id) => ACHIEVEMENTS.some((a) => a.id === id)));
+  load(raw) {
+    const list = Array.isArray(raw) ? raw : raw && Array.isArray(raw.done) ? raw.done : [];
+    this.done = new Set(list.filter((id) => ACHIEVEMENTS.some((a) => a.id === id)));
+    if (raw && !Array.isArray(raw)) {
+      this.places = new Set((Array.isArray(raw.places) ? raw.places : []).filter((s) => typeof s === 'string').slice(0, 100));
+      this.seasons = new Set((Array.isArray(raw.seasons) ? raw.seasons : []).filter((n) => [0, 1, 2, 3].includes(n)));
+    }
   }
 
-  html() {
-    return ACHIEVEMENTS.map((a) => {
+  html(placeTotal = 0) {
+    const found = [...this.places];
+    const head = `<li class="ach-places"><span class="ach-mark">⚑</span><span><strong>見つけた名所 ${found.length}${placeTotal ? ` / ${placeTotal}` : ''}</strong><span class="inv-desc">${found.join('、') || 'まだありません。歩きまわって探そう'}</span></span></li>`;
+    return head + ACHIEVEMENTS.map((a) => {
       const ok = this.done.has(a.id);
       return `<li class="ach ${ok ? 'done' : ''}"><span class="ach-mark">${ok ? '★' : '☆'}</span><span><strong>${a.name}</strong><span class="inv-desc">${a.note}</span></span></li>`;
     }).join('');

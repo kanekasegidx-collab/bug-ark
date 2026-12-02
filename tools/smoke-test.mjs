@@ -1296,7 +1296,7 @@ try {
     const g = window.__bugArk;
     const o = {};
     const snap = g.collectSave();
-    o.hasAch = Array.isArray(snap.ach);
+    o.hasAch = !!snap.ach && Array.isArray(snap.ach.done);
     const t = g.bugs.list.find((b) => b.tamed);
     if (t) { t.nick = 'テスト丸'; o.nickSaved = g.collectSave().bugs[g.bugs.list.indexOf(t)].n === 'テスト丸'; t.nick = undefined; } else o.nickSaved = true;
     g.input.press('KeyK');
@@ -1307,6 +1307,31 @@ try {
   await advance(2);
   check(ex3.hasAch && ex3.nickSaved, '記録に実績と仲間の名前が入る');
   check(ex4.open && ex4.rows >= 10, '実績の画面が開いて、一覧が出る');
+  // 季節・霧・名所
+  const wx = await game(() => {
+    const g = window.__bugArk;
+    const o = { season: /^[春夏秋冬]/.test(document.getElementById('clock').textContent) };
+    const far0 = g.scene.fog.far;
+    g.env.setFog(true);
+    for (let i = 0; i < 40; i++) g.env.update(0.25, g.player.pos);
+    o.fogName = g.env.weatherName === '霧';
+    o.fogNarrow = g.scene.fog.far < far0 * 0.7;
+    g.env.setFog(false);
+    for (let i = 0; i < 40; i++) g.env.update(0.25, g.player.pos);
+    o.fogBack = Math.abs(g.scene.fog.far - far0) < far0 * 0.05;
+    const d0 = g.env.dayCount; g.env.dayCount = 3; o.autumnish = g.env.seasonName === '夏'; g.env.dayCount = d0;
+    return o;
+  });
+  check(wx.season && wx.fogName && wx.fogNarrow && wx.fogBack && wx.autumnish, `季節が表示され、霧が出ると見通しがせまくなる（${JSON.stringify(wx)}）`);
+  const pl = await game(() => {
+    const g = window.__bugArk;
+    const p0 = g.world.places.find((x) => x.stage === 'park');
+    const before = g.collectSave().ach.places.length;
+    g.player.pos.set(p0.x, g.world.heightAt(p0.x, p0.z), p0.z);
+    return { before, label: p0.label };
+  });
+  await advance(40);
+  check(await game((l) => window.__bugArk.collectSave().ach.places.includes(l), pl.label), '名所に近づくと、見つけた記録がつく');
   check(gesture.drag && !gesture.drag.includes('press KeyQ'), '指をなぞって視点を回しても、タップ扱いにならない');
   await game(() => { const g = window.__bugArk; g.hud.toggleSheet(false); });
   await advance(3); // なぞった分の視点の動きを、ここで使いきっておく（あとの確認に持ちこさない）
@@ -2164,7 +2189,7 @@ try {
     check(bi9.lc === 6 && bi9.aa === 5 && bi9.allIn && bi9.plants >= 20, `南の箱に、ハキリアリ${bi9.lc}匹・グンタイアリ${bi9.aa}匹と、南国の植物${bi9.plants}株がある`);
     check(bi9.first === 46 && bi9.last, `外国のアリは一覧の末尾にいる（前の記録とずれない。${bi9.first}番目から）`);
     check(bi9.blades === 0, '南の箱には、公園の草が生えていない');
-    await game(() => { const g = window.__bugArk; if (g.player.mount) g.player.dismount(); g.state.biomeSeen = false; const d = g.world.doors.park; g.player.pos.set(d.trigger.x, g.world.heightAt(d.trigger.x, d.trigger.z), d.trigger.z); g.stages.cool = 0; });
+    await game(() => { const g = window.__bugArk; if (g.player.mount) g.player.dismount(); g.state.biomeSeen = false; const d = g.world.doors.park; g.player.pos.set(d.trigger.x, g.world.heightAt(d.trigger.x, d.trigger.z), d.trigger.z); g.stages.cool = 0; for (const pl of g.world.places) g.ach.places.add(pl.label); for (const a of ['south','places3','placesAll']) g.ach.done.add(a); document.getElementById('toasts').replaceChildren(); });
     await advance(70);
     check(await game(() => window.__bugArk.state.biomeSeen && window.__bugArk.stages.current === 'tropic' && document.getElementById('toasts').textContent.includes('南国の花だん')), '土管に入ると南の箱に着き、着いたことを知らせる');
     await game(() => { const g = window.__bugArk; g.player.pos.set(1200, g.world.heightAt(1200, 0), 0); g.rig.focus.copy(g.player.pos); g.rig.yaw = 0.6; g.rig.pitch = 0.55; g.rig.distTarget = 20; });
