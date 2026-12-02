@@ -21,6 +21,7 @@ import { getTamingMethod } from './taming/index.js';
 import { ATTACKS } from './attacks.js';
 import { Hud } from './hud.js';
 import { Sfx } from './audio.js';
+import { Settings, Achievements, buildSettingsPanel, takeScreenshot, downloadText } from './extras.js';
 import { Coop } from './net/coop.js';
 import { bindCoopUi } from './net/coopUi.js';
 
@@ -85,6 +86,8 @@ function boot() {
   };
   const ctx = { player, world, inventory, bugs, pickups, env, time: 0 };
   const dex = new Dex(); // 虫の図鑑
+  const settings = new Settings(app, env); // 設定（文字の大きさなど）
+  const ach = new Achievements(); // 実績
   const stages = new Stages(scene, world, player, rig); // 箱（ステージ）の行き来：土管
   stages.allies = bugs.list;
   // 通信プレイ（2人）。つながっていない間は、何もしない
@@ -99,10 +102,11 @@ function boot() {
       v: 1,
       player: { x: round(at.x), z: round(at.z), hp: Math.round(player.hp) },
       items: Object.fromEntries(ITEM_ORDER.map((id) => [id, inventory.count(id)])),
-      bugs: bugs.list.map((b) => ({ id: b.typeId, tamed: b.tamed, trust: b.tamed ? 1 : round(b.trust), g: b.tamed ? b.growth : undefined, x: round(b.pos.x), z: round(b.pos.z), order: b.order })),
+      bugs: bugs.list.map((b) => ({ id: b.typeId, tamed: b.tamed, trust: b.tamed ? 1 : round(b.trust), g: b.tamed ? b.growth : undefined, x: round(b.pos.x), z: round(b.pos.z), order: b.order, n: b.nick || undefined })),
       built: builder.placed.map((it) => ({ id: it.id, x: round(it.x), z: round(it.z), yaw: round(it.yaw) })),
       flags: { everRode: state.everRode, everFlew: state.everFlew, biomeSeen: !!state.biomeSeen },
       dex: dex.toSave(),
+      ach: ach.toSave(),
       clock: Math.round(env.clock * 100) / 100,
     };
   }
@@ -132,6 +136,7 @@ function boot() {
           b.trust = 1;
           b.order = rec.order === 'stay' ? 'stay' : 'follow';
           b.growth = sanitizeGrowth(rec.g); // レベル・ポイント・割り振り
+          if (typeof rec.n === 'string') b.nick = rec.n.slice(0, 12);
           b.hp = b.maxHp;
           if (inMap(rec.x, rec.z)) {
             b.pos.x = b.home.x = rec.x;
@@ -153,6 +158,7 @@ function boot() {
         if (Number.isFinite(data.player.hp)) player.hp = Math.min(player.maxHp, Math.max(10, data.player.hp));
       }
       dex.load(data.dex);
+      ach.load(data.ach);
       state.everRode = !!(data.flags && data.flags.everRode);
       state.everFlew = !!(data.flags && data.flags.everFlew);
       state.biomeSeen = !!(data.flags && data.flags.biomeSeen);
@@ -190,6 +196,37 @@ function boot() {
   // 画面の案内・ボタンを押したときも、キーを押したのと同じに扱う（タッチ操作のため）
   hud.onKey = (code) => input.press(code);
   hud.bindButtons(input);
+  // 設定の画面：画面写真・記録の書き出し／読み込み
+  buildSettingsPanel(document.getElementById('hud'), settings, {
+    shot: async () => hud.toast((await takeScreenshot(renderer, scene, camera)) ? '画面写真を保存した' : '写真を保存できなかった'),
+    export: () => {
+      save();
+      downloadText('mushi-ark-save.json', JSON.stringify(collectSave()));
+      hud.toast('記録をファイルに書き出した');
+    },
+    importText: (text) => {
+      let data = null;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = null;
+      }
+      if (!data || data.v !== 1 || !Array.isArray(data.bugs)) return hud.toast('記録のファイルとして読めない', 'bad');
+      if (!writeSave(data)) return hud.toast('記録を保存できなかった', 'bad');
+      state.noSave = true; // 読み込んだ記録を、いまの状態で上書きしない
+      hud.toast('記録を読み込んだ。ページを開き直します', 'good');
+      setTimeout(() => location.reload(), 900);
+    },
+  });
+  hud.onRename = (index) => {
+    const b = bugs.list[index];
+    if (!b || !b.tamed) return;
+    const name = window.prompt(`${b.def.name}の名前（12文字まで。空にすると元にもどる）`, b.nick || '');
+    if (name === null) return;
+    b.nick = name.trim().slice(0, 12) || undefined;
+    hud.growthDirty = true;
+    save();
+  };
   setupInstall();
   hud.onSpend = (index, stat) => {
     const b = bugs.list[index];
@@ -455,6 +492,8 @@ function boot() {
     if (input.wasPressed('KeyC')) hud.toggleCraft();
     if (input.wasPressed('KeyL')) hud.toggleGrowth(bugs.list);
     if (input.wasPressed('KeyJ')) hud.toggleDex(dex);
+    if (input.wasPressed('KeyK')) hud.toggleAch(ach);
+    if (input.wasPressed('KeyO')) hud.toggleSettings();
     if (input.wasPressed('KeyN')) {
       sfx.muted = !sfx.muted;
       hud.toast(sfx.muted ? '音を切った' : '音を入れた');
@@ -464,6 +503,19 @@ function boot() {
       if (ev.kind === 'seen') hud.toast(`図鑑に「${BUG_TYPES[ev.id].name}」が載った（Jキーか「虫の図鑑」で見られる）`);
     }
     dex.events.length = 0;
+    ach.update(dt, {
+      tamedCount: bugs.list.filter((b) => b.tamed).length,
+      namedCount: bugs.list.filter((b) => b.tamed && b.nick).length,
+      maxLevel: bugs.list.reduce((m, b) => (b.tamed ? Math.max(m, b.growth.level) : m), 0),
+      toolCount: TOOL_ORDER.reduce((n, id) => n + inventory.count(id), 0),
+      bugTypeCount: Object.keys(BUG_TYPES).length,
+      state, dex, builder, env,
+    });
+    for (const a of ach.events) {
+      hud.toast(`実績「${a.name}」を達成！（Kキーか「実績」で見られる）`, 'good');
+      sfx.play('tame');
+    }
+    ach.events.length = 0;
     if (input.wasPressed('KeyH')) hud.toggleHelp();
     if (input.wasPressed('KeyM')) {
       state.markers = !state.markers;

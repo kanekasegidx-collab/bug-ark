@@ -335,3 +335,27 @@ button.install { display: block; width: 100%; margin-top: 10px; padding: 9px 14p
 #app.touch .tag-sci, #app.touch .tag-extra { display: none; }
 #app.touch .prompt.hint { opacity: 0.7; }
 #app.touch .prompt.corner-left { position: absolute; left: 0; bottom: 0; padding: 14px 20px; font-size: 16px; }
+
+/* ---- 設定・実績 ---- */
+.set-row { display: grid; grid-template-columns: 8.5em 1fr; gap: 6px 10px; align-items: center; padding: 7px 0; border-top: 1px dashed var(--line); }
+.set-k { font-size: 14px; font-weight: 700; }
+.set-v { display: flex; flex-wrap: wrap; gap: 6px; }
+.set-v button, .gr-rename { pointer-events: auto; padding: 6px 12px; font-size: 13.5px; background: var(--paper-soft); border: 1px solid var(--ink); border-radius: 2px; cursor: pointer; }
+.set-v button.on { background: var(--leaf); color: var(--paper); }
+.gr-rename { padding: 1px 8px; font-size: 11px; margin-left: 6px; }
+#settings, #ach { pointer-events: auto; }
+.ach { display: grid; grid-template-columns: 1.6em 1fr; gap: 0 6px; align-items: start; opacity: 0.55; }
+.ach.done { opacity: 1; }
+.ach.done .ach-mark { color: var(--berry); }
+.ach .inv-desc { display: block; }
+/* 文字の大きさ（設定） */
+#app.ts-1 .prompt, #app.ts-1 .toast, #app.ts-1 #guide-text, #app.ts-1 .tag-name, #app.ts-1 .panel li, #app.ts-1 .set-k { font-size: 1.15em; }
+#app.ts-2 .prompt, #app.ts-2 .toast, #app.ts-2 #guide-text, #app.ts-2 .tag-name, #app.ts-2 .panel li, #app.ts-2 .set-k { font-size: 1.3em; }
+/* くっきり配色（設定） */
+#app.hc .tag, #app.hc .toast, #app.hc #guide, #app.hc #vitals, #app.hc .prompt, #app.hc .slot { background: var(--paper); opacity: 1; border-color: var(--ink); color: var(--ink); }
+#app.hc.touch .tag.pin:not(.tamed) { opacity: 1; }
+/* ボタンの大きさ・位置（設定） */
+#app.touch #menu-btn { transform: scale(var(--uis, 1)); transform-origin: top left; }
+#app.touch #special { transform: scale(var(--uis, 1)); transform-origin: bottom right; }
+#app.touch.special-left #special { right: auto; left: var(--gl); transform-origin: bottom left; }
+#app.touch .prompt.corner-left { transform: scale(var(--uis, 1)); transform-origin: bottom left; }

@@ -59,6 +59,9 @@ export class Hud {
       craftList: $('craft-list'),
       dex: $('dex'),
       dexList: $('dex-list'),
+      ach: $('ach'),
+      achList: $('ach-list'),
+      achCount: $('ach-count'),
       growth: $('growth'),
       growthList: $('growth-list'),
       build: $('build'),
@@ -88,6 +91,7 @@ export class Hud {
     this.hpShown = -1;
     this.growthDirty = false;
     this.growthT = 0;
+    this.onRename = null; // 仲間に名前をつけるときに呼ばれる（虫の番号）
     this.onSpend = null; // ポイントを割り振ったときに呼ばれる（虫の番号、ステータスの名前）
     this.guideText = '';
     this.slots = {};
@@ -316,6 +320,7 @@ export class Hud {
   toggleInventory() {
     this.el.inventory.hidden = !this.el.inventory.hidden;
     if (!this.el.inventory.hidden) {
+      this.closeExtras();
       this.el.craft.hidden = true;
     }
   }
@@ -323,6 +328,7 @@ export class Hud {
   toggleCraft() {
     this.el.craft.hidden = !this.el.craft.hidden;
     if (!this.el.craft.hidden) {
+      this.closeExtras();
       this.el.inventory.hidden = true;
     }
   }
@@ -331,6 +337,7 @@ export class Hud {
   toggleDex(dex) {
     this.el.dex.hidden = !this.el.dex.hidden;
     if (!this.el.dex.hidden) {
+      this.closeExtras();
       this.el.inventory.hidden = true;
       this.el.craft.hidden = true;
       this.el.growth.hidden = true;
@@ -338,10 +345,44 @@ export class Hud {
     }
   }
 
+  closeExtras() {
+    this.el.ach.hidden = true;
+    const st = document.getElementById('settings');
+    if (st) st.hidden = true;
+  }
+
+  /** 開いている画面をすべて閉じる（設定・実績を開く前に使う） */
+  hidePanels() {
+    for (const k of ['inventory', 'craft', 'dex', 'growth', 'ach']) this.el[k].hidden = true;
+    const st = document.getElementById('settings');
+    if (st) st.hidden = true;
+  }
+
+  /** 実績の画面を開く／閉じる */
+  toggleAch(ach) {
+    const open = this.el.ach.hidden;
+    this.hidePanels();
+    this.el.ach.hidden = !open;
+    if (open) {
+      this.el.achList.innerHTML = ach.html();
+      this.el.achCount.textContent = `${ach.done.size} / ${ach.total}`;
+    }
+  }
+
+  /** 設定の画面を開く／閉じる */
+  toggleSettings() {
+    const st = document.getElementById('settings');
+    if (!st) return;
+    const open = st.hidden;
+    this.hidePanels();
+    st.hidden = !open;
+  }
+
   /** 仲間の成長の画面を開く／閉じる */
   toggleGrowth(list) {
     this.el.growth.hidden = !this.el.growth.hidden;
     if (!this.el.growth.hidden) {
+      this.closeExtras();
       this.el.inventory.hidden = true;
       this.el.craft.hidden = true;
       this.el.dex.hidden = true;
@@ -370,7 +411,7 @@ export class Hud {
         (st) => `<div class="gr-stat"><span class="gr-sn">${st.name}</span><span class="gr-sv">${g.alloc[st.id]}</span><span class="gr-sd">${st.note}</span><button type="button" data-bug="${index}" data-stat="${st.id}" ${g.points > 0 ? '' : 'disabled'} aria-label="${b.def.name}の${st.name}を上げる">＋</button></div>`
       ).join('');
       rows.push(`<li class="${g.points > 0 ? 'has-points' : ''}">
-        <div class="gr-head"><strong>${b.def.name}</strong><span class="gr-lv">Lv ${g.level}${g.level >= MAX_LEVEL ? '（最高）' : ''}</span><span class="gr-pt">${g.points > 0 ? `ポイント ${g.points}` : ''}</span></div>
+        <div class="gr-head"><strong>${b.nick ? `${b.nick}（${b.def.name}）` : b.def.name}</strong><button type="button" class="gr-rename" data-rename="${index}" aria-label="${b.def.name}に名前をつける">名前</button><span class="gr-lv">Lv ${g.level}${g.level >= MAX_LEVEL ? '（最高）' : ''}</span><span class="gr-pt">${g.points > 0 ? `ポイント ${g.points}` : ''}</span></div>
         <div class="gr-traits">${traitsOf(b.indiv).map((t) => `<span>${t}</span>`).join('') || '<span>ふつうの個体</span>'}<span>${(b.def.realCm * b.indiv.size).toFixed(1)}cm</span></div>
         <div class="gr-bars"><span class="stun-k">経験</span><span class="stun-bar"><b style="width:${expPct}%"></b></span><span class="stun-k">体力</span><span class="stun-bar ally"><b style="width:${hpPct}%"></b></span><span class="gr-hp">${Math.ceil(b.hp)}/${b.maxHp}</span></div>
         ${stats}
@@ -382,6 +423,8 @@ export class Hud {
   /** 成長の画面の「＋」ボタンを、ゲームとつなぐ */
   bindGrowth() {
     this.el.growthList.addEventListener('click', (e) => {
+      const rn = e.target.closest('button[data-rename]');
+      if (rn && this.onRename) return this.onRename(Number(rn.dataset.rename));
       const btn = e.target.closest('button[data-stat]');
       if (!btn || btn.disabled || !this.onSpend) return;
       this.onSpend(Number(btn.dataset.bug), btn.dataset.stat);
@@ -481,6 +524,11 @@ export class Hud {
         distEl: el.querySelector('.tag-dist'),
       };
       this.labelEls.set(bug, rec);
+    }
+    const shownName = bug.nick || bug.def.name;
+    if (rec.name !== shownName) {
+      rec.name = shownName;
+      rec.el.querySelector('.tag-name').textContent = shownName;
     }
     if (rec.mode !== view.mode) {
       rec.mode = view.mode;

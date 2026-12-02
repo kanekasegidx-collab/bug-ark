@@ -27,6 +27,7 @@ export class Environment {
   constructor(scene, world) {
     this.scene = scene;
     this.world = world;
+    this.lenScale = 1; // 昼と夜の長さの倍率（設定で変える）
     this.clock = 9; // 時刻（0〜24）。朝9時から始まる
     this.auto = true; // false にすると、時刻と天気が勝手に変わらなくなる（自動の動作確認で、条件をそろえるために使う）
     this.rain = 0; // 雨の強さ（0〜1。なめらかに変わる）
@@ -103,7 +104,7 @@ export class Environment {
 
   update(dt, focus) {
     if (this.auto) {
-      this.clock += dt / (this.isNight ? HOUR_SECONDS_NIGHT : HOUR_SECONDS_DAY);
+      this.clock += dt / ((this.isNight ? HOUR_SECONDS_NIGHT : HOUR_SECONDS_DAY) * this.lenScale);
       if (this.clock >= 24) this.clock -= 24;
       this.weatherTimer -= dt;
       if (this.weatherTimer <= 0) this.setRain(!this.raining);

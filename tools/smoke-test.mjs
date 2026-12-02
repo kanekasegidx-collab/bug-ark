@@ -1271,6 +1271,42 @@ try {
   await advance(12);
   const tagCount = await game(() => [...window.__bugArk.hud.labelEls.values()].filter((r) => !r.el.hidden).length);
   check(tagCount <= 3, `虫の名札は、近い3匹まで（${tagCount}）`);
+  // 設定・実績・名前・書き出し
+  await game(() => window.__bugArk.input.press('KeyO'));
+  await advance(2);
+  const ex2 = await game(() => {
+    const g = window.__bugArk;
+    const st = document.getElementById('settings');
+    const o = { settingsOpen: !!st && !st.hidden };
+    st.querySelector('button[data-set="text"][data-val="1.3"]').click();
+    o.big = document.getElementById('app').classList.contains('ts-2');
+    st.querySelector('button[data-set="contrast"][data-val="true"]').click();
+    o.hc = document.getElementById('app').classList.contains('hc');
+    st.querySelector('button[data-set="dayLen"][data-val="2"]').click();
+    o.len = g.env.lenScale === 2;
+    st.querySelector('button[data-set="text"][data-val="1"]').click();
+    st.querySelector('button[data-set="contrast"][data-val="false"]').click();
+    st.querySelector('button[data-set="dayLen"][data-val="1"]').click();
+    g.input.press('KeyO');
+    return o;
+  });
+  await advance(2);
+  check(ex2.settingsOpen && ex2.big && ex2.hc && ex2.len, '設定の画面が開き、文字の大きさ・配色・昼夜の長さを変えられる');
+  const ex3 = await game(() => {
+    const g = window.__bugArk;
+    const o = {};
+    const snap = g.collectSave();
+    o.hasAch = Array.isArray(snap.ach);
+    const t = g.bugs.list.find((b) => b.tamed);
+    if (t) { t.nick = 'テスト丸'; o.nickSaved = g.collectSave().bugs[g.bugs.list.indexOf(t)].n === 'テスト丸'; t.nick = undefined; } else o.nickSaved = true;
+    g.input.press('KeyK');
+    return o;
+  });
+  await advance(2);
+  const ex4 = await game(() => { const el = document.getElementById('ach'); const o = { open: !el.hidden, rows: el.querySelectorAll('li').length }; window.__bugArk.input.press('KeyK'); return o; });
+  await advance(2);
+  check(ex3.hasAch && ex3.nickSaved, '記録に実績と仲間の名前が入る');
+  check(ex4.open && ex4.rows >= 10, '実績の画面が開いて、一覧が出る');
   check(gesture.drag && !gesture.drag.includes('press KeyQ'), '指をなぞって視点を回しても、タップ扱いにならない');
   await game(() => { const g = window.__bugArk; g.hud.toggleSheet(false); });
   await advance(3); // なぞった分の視点の動きを、ここで使いきっておく（あとの確認に持ちこさない）
