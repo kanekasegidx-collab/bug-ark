@@ -175,6 +175,12 @@ export function buildSettingsPanel(hudEl, settings, actions) {
     <div class="set-row"><span class="set-k">記録</span><span class="set-v"><button type="button" data-act="export">書き出す</button><button type="button" data-act="import">読み込む</button></span></div>
     <input type="file" id="set-file" accept=".json,application/json" hidden>
     <p class="fine"><kbd>O</kbd> か、もう一度「設定」を押すと閉じます</p>`;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'panel-close';
+  close.textContent = '✕ 閉じる';
+  close.addEventListener('click', () => (sec.hidden = true));
+  sec.prepend(close);
   hudEl.appendChild(sec);
   const file = sec.querySelector('#set-file');
   const mark = () => {
