@@ -857,7 +857,7 @@ function boot() {
           }
         }
         const ability = mount.ability;
-        // タッチでは、特技は右の丸ボタン1つだけ、攻撃はタップなので、下の案内には出さない
+        // タッチでは、特技は右の丸ボタン1つだけ、攻撃はタップなので、案内には出さない
         if (ability && !input.isTouch) prompts.push({ keyLabel: ability.keyLabel, text: ability.text });
         if (ability) special = { code: ability.keyLabel === 'Space' ? 'Space' : 'ShiftLeft', text: ability.touchText || '特技' };
         if (mount.def.attack && !input.isTouch) prompts.push({ keyLabel: 'Q', text: mount.def.attack.name });

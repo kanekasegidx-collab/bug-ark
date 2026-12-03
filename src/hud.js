@@ -457,8 +457,8 @@ export class Hud {
   }
 
   setGuide(text) {
-    // タッチのときは、キーの名前（「Rキーで」など）を、画面下の案内の言い方にかえる
-    if (this.el.touch && !this.el.touch.hidden) text = text.replace(/[A-Z]キー/g, '下の案内');
+    // タッチのときは、キーの名前（「Rキーで」など）を、メニューや長押しの言い方にかえる
+    if (this.el.touch && !this.el.touch.hidden) text = text.replace(/([A-Z])キー/g, (m, k) => ({ E: '長押し', R: '☰の「乗る」', F: '☰の「あげる」', C: '☰の「作る」', B: '☰の「建てる」', J: '☰の「図鑑」', L: '☰の「仲間の成長」' }[k] || '☰メニュー'));
     if (text === this.guideText) return;
     this.guideText = text;
     this.el.guide.textContent = text;
