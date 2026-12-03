@@ -2436,7 +2436,7 @@ try {
     await game(() => { const g = window.__bugArk; g.state.markers = true; g.player.pos.set(0, g.world.heightAt(0, 0), 0); });
     await advance(4);
     const pins = await game(() => [...document.querySelectorAll('.tag.pin.flag')].filter((e) => !e.hidden).map((e) => e.textContent));
-    check(pins.length >= 1 && pins.length <= 5 + 1 && pins.some((t) => /歩/.test(t)), `場所の名前と距離が画面に出る（最大5つ：${pins.length}件）`);
+    check(pins.length === 0, `名所の赤い目印は出ない（自分で建てた旗だけが出る：${pins.length}件）`);
   }
 
   // ---- 通信プレイ（1台でできる確認：合言葉・持ち主の振り分け）----

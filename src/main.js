@@ -458,7 +458,7 @@ function boot() {
     for (const pl of nearPlaces) pl.dist = Math.hypot(pl.x - player.pos.x, pl.z - player.pos.z);
     nearPlaces.sort((a, b) => a.dist - b.dist);
     const shownPlaces = new Set(nearPlaces.slice(0, 5));
-    const pins = builder.placed.filter((it) => it.def.marker).concat(world.places);
+    const pins = builder.placed.filter((it) => it.def.marker); // 赤い目印は、自分で建てた旗だけ（名所は、近づくと実績に記録される）
     for (const it of pins) {
       const isPlace = it.label !== undefined;
       v.set(it.x, isPlace ? world.heightAt(it.x, it.z) + it.h : it.y + 3.6, it.z);
